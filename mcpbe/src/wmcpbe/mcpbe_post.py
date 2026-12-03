@@ -16,22 +16,21 @@ class MCPBEPost:
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Return (mu, t_vec) where mu[i,j,t] are mixed moments over components.
     
-        Weighted version:
-            mu = sum_k W_k * V1_k^i * V3_k^j / Vc(t)   (dim>1)
-            mu = sum_k W_k * V_k^i / Vc(t)            (dim==1)
-        If no W_save exists, fall back to W=1 (backward compatible).
+        In two dimensions, compute ``sum_k W_k * V1_k^i * V3_k^j``.
+        In one dimension, compute ``sum_k W_k * V_k^i`` at ``j=0``.
+        With normalization enabled, divide by the snapshot control volume.
         """
-        T = min(len(self.V_save), len(self.Vc_save), len(self.t_vec))
+        T = min(len(self.results.V_save), len(self.results.Vc_save), len(self.t_vec))
         mu = np.zeros((max_i + 1, max_j + 1, T), dtype=float)
     
-        has_W = hasattr(self, "W_save") and self.W_save is not None and len(self.W_save) >= T
+        has_W = hasattr(self.results, "W_save") and self.results.W_save is not None and len(self.results.W_save) >= T
     
         for t in range(T):
-            Vc = float(self.Vc_save[t]) if (normalize and self.Vc_save) else 1.0
-            V_snap = np.asarray(self.V_save[t], dtype=float)
+            Vc = float(self.results.Vc_save[t]) if (normalize and self.results.Vc_save) else 1.0
+            V_snap = np.asarray(self.results.V_save[t], dtype=float)
     
             if has_W:
-                W = np.asarray(self.W_save[t], dtype=float)
+                W = np.asarray(self.results.W_save[t], dtype=float)
             else:
                 W = np.ones(V_snap.shape[1], dtype=float)
     
@@ -161,18 +160,18 @@ class MCPBEPost:
                 f"got {time_scheme!r}."
             )
     
-        T_base = min(len(self.V_save), len(self.t_vec))
+        T_base = min(len(self.results.V_save), len(self.t_vec))
         if T_base == 0:
             return [], np.asarray([], dtype=float)
     
         use_left_side = time_scheme in ("left", "interp", "nearest")
         if use_left_side:
-            if not hasattr(self, "V_save_left") or not hasattr(self, "t_left") or not hasattr(self, "t_right"):
+            if not hasattr(self.results, "V_save_left") or not hasattr(self.results, "t_left") or not hasattr(self.results, "t_right"):
                 raise RuntimeError(
                     "time_scheme uses left/right information but V_save_left / t_left / t_right "
                     "are not available."
                 )
-            T = min(T_base, len(self.V_save_left), len(self.t_left), len(self.t_right))
+            T = min(T_base, len(self.results.V_save_left), len(self.results.t_left), len(self.results.t_right))
         else:
             T = T_base
     
@@ -181,16 +180,16 @@ class MCPBEPost:
     
         t_vec = np.asarray(self.t_vec[:T], dtype=float)
     
-        has_W_right = hasattr(self, "W_save") and self.W_save is not None and len(self.W_save) >= T
-        has_W_left = hasattr(self, "W_save_left") and self.W_save_left is not None and len(self.W_save_left) >= T
+        has_W_right = hasattr(self.results, "W_save") and self.results.W_save is not None and len(self.results.W_save) >= T
+        has_W_left = hasattr(self.results, "W_save_left") and self.results.W_save_left is not None and len(self.results.W_save_left) >= T
     
         def _cdf_from_side(idx: int, side: str) -> Optional[Tuple[np.ndarray, np.ndarray]]:
             if side == "right":
-                V_snap = self.V_save[idx]
-                W_snap = self.W_save[idx] if has_W_right else None
+                V_snap = self.results.V_save[idx]
+                W_snap = self.results.W_save[idx] if has_W_right else None
             elif side == "left":
-                V_snap = self.V_save_left[idx]
-                W_snap = self.W_save_left[idx] if has_W_left else None
+                V_snap = self.results.V_save_left[idx]
+                W_snap = self.results.W_save_left[idx] if has_W_left else None
             else:
                 raise ValueError(f"Unknown side {side!r} in _cdf_from_side.")
             return self._compute_psd_cdf_from_snapshot(V_snap, psd_basis=psd_basis, W_snap=W_snap)
@@ -207,8 +206,8 @@ class MCPBEPost:
                 continue
     
             if time_scheme == "nearest":
-                tl = float(self.t_left[t])
-                tr = float(self.t_right[t])
+                tl = float(self.results.t_left[t])
+                tr = float(self.results.t_right[t])
                 target = float(t_vec[t])
                 side = "left" if abs(target - tl) <= abs(tr - target) else "right"
                 cdf_list.append(_cdf_from_side(t, side))
@@ -235,8 +234,8 @@ class MCPBEPost:
             QL_u = self._eval_Q_of_x(xL, QL, x_union)
             QR_u = self._eval_Q_of_x(xR, QR, x_union)
     
-            tl = float(self.t_left[t])
-            tr = float(self.t_right[t])
+            tl = float(self.results.t_left[t])
+            tr = float(self.results.t_right[t])
             target = float(t_vec[t])
             if tr <= tl + 1e-15:
                 alpha = 1.0
@@ -363,24 +362,11 @@ class MCPBEPost:
     ) -> dict:
         """Aggregate PSD CDFs over multiple repeats into an averaged PSD on t_vec.
 
-        Parameters
-        ----------
-        cdf_repeats : sequence of length N
-            Each element is a list (length T) of (x_sorted, Q_sorted) or None.
-        t_vec : ndarray, shape (T,)
-            Time grid aligned with each cdf list.
-        psd_basis : {"number", "volume"}
-            Basis used when CDFs were computed.
-        psd_x_grid : ndarray, optional
-            If provided, the PSD is returned as Q(x) evaluated on this grid.
-        psd_Q_grid : ndarray, optional
-            If provided (and psd_x_grid is None), the PSD is returned as x(Q)
-            evaluated on this Q grid.
-
-        Returns
-        -------
-        psd_info : dict
-            See docstring of MCPBEBase.solve_repeats for the exact structure.
+        Each repeat supplies a list of ``(x_sorted, Q_sorted)`` pairs or
+        ``None`` entries aligned to ``t_vec``. Use the same ``psd_basis``
+        as for those input CDFs. A diameter grid queries Q(x); a cumulative
+        fraction grid queries x(Q). The returned dictionary uses the same
+        grid axes as ``solve_repeats``.
         """
         # parse mode and grid choice
         psd_mode: Optional[str] = None   # "Q_of_x" or "x_of_Q"

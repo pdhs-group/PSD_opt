@@ -12,7 +12,11 @@ import time
 import matplotlib.pyplot as plt
 from matplotlib.ticker import ScalarFormatter
 from dpbe import DPBESolver, ExtruderPBESolver
-from wmcpbe import MCPBESolver
+from wmcpbe.config import ExplicitPopulation
+from wmcpbe.routes import create_solver
+from new.validation import (
+    CaseConfig, WMCPBEVariantConfig, wmcpbe_validation_settings, build_wmcpbe_recipe,
+)
 from qmom import PBMSolver
 import pbe_core.plotter.plotter as pt
 from pbe_core.plotter.KIT_cmap import c_KIT_green, c_KIT_red, c_KIT_blue
@@ -104,27 +108,9 @@ class PBEValidation():
             self.v0 = (self.p.V1[1] + self.p.V3[1]) /2
     
     def init_mcpbe(self, dim, t, process):
-        self.p_mc = MCPBESolver(dim=dim, t_vec=t, verbose=True, load_attr=False, init=False)
-        self.p_mc.a0 = self.mom_a0
-        self.p_mc.CDF_method = "disc"
-        self.p_mc.G = self.G
-        self.p_mc.process_type = process
-        self.p_mc.alpha_prim = np.ones(dim**2)
-        self.p_mc.break_dW_mode = "const"
-        self.p_mc.break_dW_min = 1.0
-        self.p_mc.break_dW_max = 50.0
-        self.p_mc.agg_dW_min = 1.0
-        self.p_mc.agg_dW_max = 20.0
-        self.p_mc.recon_enable = True
-        self.p_mc.V_eff_init = 1000
-        self.p_mc.recon_N_max = 4000
-        self.p_mc.recon_method = "4PMC"
-        self.p_mc.recon_bins = 30
-        self.p_mc.recon_RS_target = 1000
-        
         N = self.p.N / self.p.V_unit
-        self.p_mc.n0 = np.sum(N[..., 0])
-        self.Vc = self.p_mc.a0 / self.p_mc.n0
+        mc_n0 = np.sum(N[..., 0])
+        self.Vc = self.mom_a0 / mc_n0
         a_array = np.round(N[..., 0] * self.Vc).astype(int)
         self.V_flat = np.zeros((dim+1, np.sum(a_array)))
         
@@ -182,7 +168,6 @@ class PBEValidation():
             elif self.kernel == "sum":
                 self.p.t_vec = np.arange(0, 100, 10, dtype=float)
         t = self.p.t_vec
-        self.p_mc.t_vec = self.p.t_vec
         
         self.mu_as = np.ones((3,3,len(t)))
         self.mu_pbe = np.zeros((3,3,len(t)))
@@ -223,8 +208,21 @@ class PBEValidation():
         
     def calculate_mc_pbe(self):
         mu_tmp = []
-        results, _ = self.p_mc.solve_repeats(N=self.N_MC, base_seed=42, maxiter=1e8,
-                                          init_Vc=False, Vc=self.Vc, V_flat=self.V_flat)
+        case = CaseConfig(
+            dim=self.dim, kernel=self.kernel, process=self.process, t_vec=self.p.t_vec,
+            beta0=self.beta0, p1=self.P1, p2=self.P2, g=self.G,
+        )
+        variant = WMCPBEVariantConfig(
+            name="wmcpbe", repeats=self.N_MC, base_seed=42, maxiter=100_000_000,
+            attrs={"a0": self.mom_a0, "agg_dW_const": 20.0, "break_dW_const": 50.0},
+        )
+        settings = wmcpbe_validation_settings(case, variant.attrs, reference_volume=self.v0)
+        initial = ExplicitPopulation(
+            self.V_flat[:self.dim], np.ones(self.V_flat.shape[1]), self.Vc,
+            compression_count=1000, compression_basis="Q3",
+        )
+        self.p_mc = create_solver(build_wmcpbe_recipe(case, variant, initial, settings))
+        results, _ = self.p_mc.solve_repeats(N=self.N_MC, base_seed=42)
         for i in range(self.N_MC):
             mu_tmp.append(results[i]['moments'])
         self.mu_mc = np.mean(mu_tmp, axis=0)
@@ -412,7 +410,6 @@ class PBEValidation():
         time_end = time.time()
         print("dPBE calculate : ", time_end-time_start)
         if calc_mc:
-            self.set_kernel_params(self.p_mc)
             time_start = time.time()
             self.calculate_mc_pbe()
             time_end = time.time()

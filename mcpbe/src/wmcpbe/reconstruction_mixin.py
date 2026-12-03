@@ -1,4 +1,4 @@
-﻿# reconstruction_mixin.py
+# reconstruction_mixin.py
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
@@ -32,8 +32,8 @@ class ReconstructionMixin:
     - Create new particles located at pivot points with weights from distribution.
 
     Requirements on host solver (provided by MCPBEBase and mixins):
-      - Arrays: self.V_flat (shape (dim+1, cap)), self.W (shape (cap,)), self.X (shape (cap,))
-      - Scalars: self.dim, self.a_tot, self._cap
+      - Arrays: self.state.V_flat (shape (dim+1, cap)), self.state.W (shape (cap,)), self.state.X (shape (cap,))
+      - Scalars: self.dim, self.state.a_tot, self.state._cap
       - Methods: self._ensure_capacity_for(extra), self._vol2diam(V), self._initialize_samplers()
     """
 
@@ -75,7 +75,7 @@ class ReconstructionMixin:
         if not self.recon_enable:
             return False
 
-        a = int(getattr(self, "a_tot", 0))
+        a = int(self.state.a_tot)
         if a <= 0:
             return False
         # Cooldown guard (works even when recon_every_events == 0)
@@ -102,28 +102,23 @@ class ReconstructionMixin:
         return True
 
     def reconstruct(self, method: str = "CAM", reason: str = "", iter_count: Optional[int] = None) -> None:
+        if self.state is None:
+            raise RuntimeError("Particle state must be initialized before reconstruction.")
+        self.state.validate(strict=self.recipe.run.strict_checks)
         method = str(method).upper().strip()
         if method not in ("CAM", "RS", "2PM", "QMX", "4PM", "4PMC"):
             raise NotImplementedError(f"Reconstruction method '{method}' is not implemented in this file.")
     
-        a = int(self.a_tot)
+        a = int(self.state.a_tot)
         if a <= 0:
             return
     
         dim = int(self.dim)
-        Vcomp = np.asarray(self.V_flat[:dim, :a], dtype=float)  # (dim, a)
-        Vtot = np.asarray(self.V_flat[-1, :a], dtype=float)
-        W = np.asarray(self.W[:a], dtype=float)
+        Vcomp = np.asarray(self.state.V_flat[:dim, :a], dtype=float)  # (dim, a)
+        Vtot = np.asarray(self.state.V_flat[-1, :a], dtype=float)
+        W = np.asarray(self.state.W[:a], dtype=float)
     
-        # valid particles: positive weights and positive coordinates
-        valid = np.isfinite(W) & (W > 0.0) & np.isfinite(Vtot) & (Vtot > 0.0)
-        for d in range(dim):
-            valid &= np.isfinite(Vcomp[d]) & (Vcomp[d] >= 0.0)
-    
-        if not np.any(valid):
-            return
-    
-        idx_all = np.nonzero(valid)[0]
+        idx_all = np.arange(a)
     
         # optional tail protection: keep largest Vtot unchanged
         protected = self._recon_select_protected(idx_all, Vtot)
@@ -156,7 +151,7 @@ class ReconstructionMixin:
             self._post_reconstruct_safety(
                 iter_count=int(iter_count),
                 reason=reason,
-                post_count=int(self.a_tot),
+                post_count=int(self.state.a_tot),
                 threshold_factor=0.9,
             )
             
@@ -215,8 +210,8 @@ class ReconstructionMixin:
     
         # append protected particles as-is
         for i in protected.tolist():
-            V_cols.append(self.V_flat[:dim, i].copy())
-            W_out.append(float(self.W[i]))
+            V_cols.append(self.state.V_flat[:dim, i].copy())
+            W_out.append(float(self.state.W[i]))
     
         if len(W_out) == 0:
             return
@@ -628,24 +623,11 @@ class ReconstructionMixin:
             return
 
         # ensure capacity
-        extra = n_new - int(self._cap)
-        if extra > 0:
-            self._ensure_capacity_for(extra)
+        if n_new > self.state._cap:
+            self._ensure_capacity_for(n_new - self.state.a_tot)
 
-        self.V_flat[:, :] = 0.0
-        self.W[:] = 0.0
-        self.X[:] = 0.0
-
-        for j, vcomp in enumerate(Vcomp_cols):
-            vcomp = np.asarray(vcomp, dtype=float)
-            if vcomp.shape != (dim,):
-                raise ValueError(f"Representative column must have shape ({dim},), got {vcomp.shape}.")
-            self.V_flat[:dim, j] = vcomp
-            self.V_flat[-1, j] = float(np.sum(vcomp))
-            self.W[j] = float(W_new[j])
-
-        self.X[:n_new] = self._vol2diam(self.V_flat[-1, :n_new])
-        self.a_tot = n_new
+        self.state.replace(Vcomp_cols, W_new)
+        self.state.validate(strict=self.recipe.run.strict_checks)
 
         # rebuild propensities & samplers
         self._initialize_samplers()
@@ -712,9 +694,9 @@ class ReconstructionMixin:
                     N_target = max(1, int(round(0.1 * base)))
                 else:
                     # attempt "active" weight from current active slice (valid assumed)
-                    a = int(getattr(self, "a_tot", 0))
+                    a = int(self.state.a_tot)
                     if a > 0:
-                        W_active = np.asarray(self.W[:a], dtype=float)
+                        W_active = np.asarray(self.state.W[:a], dtype=float)
                         m = np.isfinite(W_active) & (W_active > 0.0)
                         M0_active = float(np.sum(W_active[m]))
                     else:
@@ -1160,8 +1142,8 @@ class ReconstructionMixin:
     
         # append protected as-is
         for i in protected.tolist():
-            V_cols_all.append(self.V_flat[:dim, i].copy())
-            W_all.append(float(self.W[i]))
+            V_cols_all.append(self.state.V_flat[:dim, i].copy())
+            W_all.append(float(self.state.W[i]))
     
         if len(W_all) == 0:
             return

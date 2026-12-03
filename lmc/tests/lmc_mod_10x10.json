@@ -1,0 +1,22 @@
+{
+  "output": "../../tmp/lmc_mod_10x10",
+  "material_seed": 12345,
+  "threads": 4,
+  "parameters": {
+    "strength": [1.0, 1.0, 1.0],
+    "break_cost": [1.0, 1.0, 1.0],
+    "gamma": 8.0,
+    "kappa": 4.0,
+    "loading_axis": "x",
+    "nucleation_rate": 0.02,
+    "propagation_rate": 1.0,
+    "unloading": "prescribed",
+    "stop_fraction": 0.05,
+    "max_events": 180
+  },
+  "load_times": [0.0, 0.5, 1.0, 10.0],
+  "load_amplitudes": [0.0, 1.0, 2.0],
+  "seeds": [42, 43, 44],
+  "parallel": true,
+  "strict_checks": false
+}

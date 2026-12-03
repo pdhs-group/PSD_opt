@@ -35,6 +35,7 @@ from breakage_rate_model.mlp_model import MLPEnergyModel
 from breakage_rate_model.parametric_model import ParametricEnergyModel
 from breakage_rate_model.powerlaw_separable import PowerLawSeparableModel
 from wmcpbe.breakage_adapter import BreakageRateAdapter
+from wmcpbe.state import DryParticleState
 
 
 MERGE_SCRIPT_PATH = PROJECT_ROOT / "agggenerator" / "scripts" / "merge_energy_pool_h5.py"
@@ -205,23 +206,22 @@ class TestFeatureSelectionAndAdapter(unittest.TestCase):
         mixed, pure = self._fitted_mlp_pair()
         mixed.predict = lambda X: np.full(X.shape[0], np.log(4.0))
         pure.predict = lambda X: np.full(X.shape[0], np.log(10.0))
-        class PBE:
-            dim, a_tot = 2, 3
-            V_flat = np.array([[4.0, 3.0, 0.0], [0.0, 3.0, 4.0], [4.0, 6.0, 4.0]])
-            lmc_gamma, lmc_NO_FRAG, lmc_int_bre, lmc_Df, lmc_mixed_MAS = 6.0, 2.0, 0.0, 1.8, 0.5
-            lmc_STR = np.array([8.0, 2.0, 1.0])
+        volumes = np.array([[4.0, 3.0, 0.0], [0.0, 3.0, 4.0], [4.0, 6.0, 4.0]])
+        state = DryParticleState(volumes, np.ones(3), (6.0 * volumes[-1] / np.pi) ** (1.0 / 3.0), 3, 3, 1.0)
 
         adapter = BreakageRateAdapter(
             mixed_model_kind="mlp", mixed_model=mixed,
             pure_model_kind="mlp", pure_model=pure,
+            gamma=6.0, NO_FRAG=2, int_bre=0.0, Df=1.8, MAS=0.5, STR=[8.0, 2.0, 1.0],
         )
-        features, _ = adapter._build_features_batch(PBE())
+        features, _ = adapter._build_features_batch(state)
         self.assertEqual(features.shape, (3, 10))
         s0 = 16.0 ** (1.0 / 3.0)
         np.testing.assert_allclose(np.exp(adapter._predict_log_energy(features)), (80.0 / s0, 4.0, 10.0 / s0))
-        rates = adapter.compute_rates_full(PBE())
+        rates = adapter.compute_rates_full(state)
         self.assertEqual(rates.shape, (3,))
         self.assertTrue(np.all(np.isfinite(rates)))
+        np.testing.assert_allclose([adapter.compute_rate_single(state, i) for i in range(3)], rates)
 
         with self.assertRaisesRegex(TypeError, "mixed_model_kind='ann'"):
             BreakageRateAdapter(mixed_model_kind="ann", mixed_model=mixed, pure_model_kind="mlp", pure_model=pure)
@@ -231,26 +231,23 @@ class TestFeatureSelectionAndAdapter(unittest.TestCase):
     def test_adapter_model_volume_warning_is_once_and_can_be_disabled(self) -> None:
         mixed, pure = self._fitted_mlp_pair()
 
-        class PBE:
-            dim = 1
-            a_tot = 2
-            V_flat = np.array([[1.0, 2.0]])
-            lmc_gamma, lmc_NO_FRAG, lmc_int_bre, lmc_Df, lmc_mixed_MAS = 6.0, 2.0, 0.0, 1.8, 0.5
-            lmc_STR = np.array([1.0, 1.0, 1.0])
+        volumes = np.array([[1.0, 2.0], [1.0, 2.0]])
+        state = DryParticleState(volumes, np.ones(2), (6.0 * volumes[-1] / np.pi) ** (1.0 / 3.0), 2, 2, 1.0)
 
         adapter = BreakageRateAdapter(
             mixed_model_kind="mlp", mixed_model=mixed, pure_model_kind="mlp", pure_model=pure,
             pure_model_logV_bounds=(0.1, 0.5),
+            gamma=6.0, NO_FRAG=2, int_bre=0.0, Df=1.8, MAS=0.5, STR=[1.0, 1.0, 1.0],
         )
         from contextlib import redirect_stdout
         from io import StringIO
 
         with StringIO() as stream, redirect_stdout(stream):
-            adapter.compute_rates_full(PBE())
+            adapter.compute_rates_full(state)
             first_output = stream.getvalue()
             stream.seek(0)
             stream.truncate(0)
-            adapter.compute_rates_full(PBE())
+            adapter.compute_rates_full(state)
             second_output = stream.getvalue()
         self.assertIn("below", first_output)
         self.assertIn("above", first_output)
@@ -260,9 +257,10 @@ class TestFeatureSelectionAndAdapter(unittest.TestCase):
             mixed_model_kind="mlp", mixed_model=mixed, pure_model_kind="mlp", pure_model=pure,
             pure_model_logV_bounds=(0.1, 0.5),
             warn_model_extrapolation=False,
+            gamma=6.0, NO_FRAG=2, int_bre=0.0, Df=1.8, MAS=0.5, STR=[1.0, 1.0, 1.0],
         )
         with StringIO() as stream, redirect_stdout(stream):
-            silent_adapter.compute_rates_full(PBE())
+            silent_adapter.compute_rates_full(state)
             self.assertEqual(stream.getvalue(), "")
 
 

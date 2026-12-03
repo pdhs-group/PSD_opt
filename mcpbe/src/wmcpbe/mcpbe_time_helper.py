@@ -6,12 +6,12 @@ from typing import Optional
 import numpy as np
 
 
-def ensure_delta_array(solver, attr_name: str) -> np.ndarray:
-    arr = getattr(solver, attr_name, None)
-    cap = int(getattr(solver, "_cap", 0))
+def ensure_delta_array(solver, cache) -> np.ndarray:
+    arr = cache.packet
+    cap = int(solver.state._cap)
     if arr is None or arr.shape[0] < cap:
         arr = np.zeros(max(8, cap), dtype=float)
-        setattr(solver, attr_name, arr)
+        cache.packet = arr
     return arr
 
 
@@ -25,14 +25,14 @@ def update_delta_single(
     solver,
     i: int,
     *,
-    attr_name: str,
+    cache,
     dW_const: float,
 ) -> float:
-    arr = ensure_delta_array(solver, attr_name)
-    a_tot = int(getattr(solver, "a_tot", 0))
+    arr = ensure_delta_array(solver, cache)
+    a_tot = int(solver.state.a_tot)
     if i < 0 or i >= a_tot:
         return 0.0
-    Wi = float(solver.W[i])
+    Wi = float(solver.state.W[i])
     delta = min(float(dW_const), Wi) if (np.isfinite(Wi) and Wi > 0.0) else 0.0
     arr[i] = delta
     return float(delta)
@@ -84,16 +84,14 @@ def mix_total_rate_from_sum_prop(a_tot: int, Vc: float, sum_prop_agg: float, sum
 
 class MCPBETimeHelper:
     def _draw_time_multiplier(self) -> float:
-        if not bool(getattr(self, "exp_time_step", False)):
+        if not self.exp_time_step:
             return 1.0
-        rng = getattr(self, "_rng", None)
-        if rng is None:
-            return 1.0
+        rng = self._rng
         u = max(float(rng.random()), 1e-300)
         return -math.log(u)
 
     def _build_agg_dt_strategy(self):
-        use_pair = bool(getattr(self, "sum_prop_pair", True))
+        use_pair = self.sum_prop_pair
 
         def initial_dt(sum_prop: float) -> float:
             return self._dt_agg_from_sum_prop(float(sum_prop)) * self._draw_time_multiplier()
@@ -110,7 +108,7 @@ class MCPBETimeHelper:
         return initial_dt, event_dt
 
     def _build_break_dt_strategy(self):
-        use_pair = bool(getattr(self, "sum_prop_pair", True))
+        use_pair = self.sum_prop_pair
 
         def initial_dt(sum_prop: float) -> float:
             return self._dt_break_from_sum_prop(float(sum_prop)) * self._draw_time_multiplier()
@@ -127,7 +125,7 @@ class MCPBETimeHelper:
         return initial_dt, event_dt
 
     def _build_mix_dt_strategy(self):
-        use_pair = bool(getattr(self, "sum_prop_pair", True))
+        use_pair = self.sum_prop_pair
 
         def initial_dt(total_rate: float) -> float:
             if total_rate <= 0.0:
@@ -151,31 +149,31 @@ class MCPBETimeHelper:
     def _delta_from_weights(self, W: np.ndarray, *, dW_const: float) -> np.ndarray:
         return delta_from_weights(W, dW_const)
 
-    def _update_delta_single(self, i: int, *, attr_name: str, dW_const: float) -> float:
-        return update_delta_single(self, i, attr_name=attr_name, dW_const=dW_const)
+    def _update_delta_single(self, i: int, *, cache, dW_const: float) -> float:
+        return update_delta_single(self, i, cache=cache, dW_const=dW_const)
 
     @staticmethod
     def _log_mean_positive(x: float, y: float) -> float:
         return log_mean_positive(x, y)
 
     def _dt_agg(self) -> float:
-        a = self.a_tot
+        a = self.state.a_tot
         if a < 2:
             return float("inf")
-        return self._dt_agg_from_sum_prop(float(np.sum(self._r_agg[:a])))
+        return self._dt_agg_from_sum_prop(float(np.sum(self.aggregation_cache.rates[:a])))
 
     def _dt_agg_from_sum_prop(self, sum_prop: float) -> float:
-        return dt_agg_from_sum_prop(int(self.a_tot), float(self.Vc), float(sum_prop))
+        return dt_agg_from_sum_prop(int(self.state.a_tot), float(self.state.Vc), float(sum_prop))
 
     def _dt_agg_from_sum_prop_pair(self, sum_prop_before: float, sum_prop_after: float) -> float:
         return dt_agg_from_sum_prop_pair(
-            int(self.a_tot), float(self.Vc), float(sum_prop_before), float(sum_prop_after)
+            int(self.state.a_tot), float(self.state.Vc), float(sum_prop_before), float(sum_prop_after)
         )
 
     def _dt_break(self) -> float:
-        if self.a_tot <= 0:
+        if self.state.a_tot <= 0:
             return float("inf")
-        return self._dt_break_from_sum_prop(float(np.sum(self._break_rate[:self.a_tot])))
+        return self._dt_break_from_sum_prop(float(np.sum(self.breakage_cache.rates[:self.state.a_tot])))
 
     def _dt_break_from_sum_prop(self, sum_prop: float) -> float:
         return dt_break_from_sum_prop(float(sum_prop))
@@ -184,9 +182,9 @@ class MCPBETimeHelper:
         return dt_break_from_sum_prop_pair(float(sum_prop_before), float(sum_prop_after))
 
     def _agg_rate_from_sum_prop(self, sum_prop: float) -> float:
-        return agg_rate_from_sum_prop(int(self.a_tot), float(self.Vc), float(sum_prop))
+        return agg_rate_from_sum_prop(int(self.state.a_tot), float(self.state.Vc), float(sum_prop))
 
     def _mix_total_rate_from_sum_prop(self, sum_prop_agg: float, sum_prop_break: float) -> float:
         return mix_total_rate_from_sum_prop(
-            int(self.a_tot), float(self.Vc), float(sum_prop_agg), float(sum_prop_break)
+            int(self.state.a_tot), float(self.state.Vc), float(sum_prop_agg), float(sum_prop_break)
         )

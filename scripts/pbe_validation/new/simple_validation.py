@@ -74,8 +74,8 @@ if __name__ == "__main__":
                 "recon_N_max": 4000,
                 "recon_bins": 30,
                 "recon_method": "4PMC",
-                "break_dW_max": 10.0,
-                "agg_dW_max": 10.0
+                "break_dW_const": 10.0,
+                "agg_dW_const": 10.0
             },
         ),
     ]

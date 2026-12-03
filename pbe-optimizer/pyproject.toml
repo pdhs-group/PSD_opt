@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "pbe-optimizer"
-version = "0.7.0"
+version = "0.8.0"
 description = "Optimization framework for PBE solvers with adapter-based backend integration."
 authors = ["HR94 <haoran.ji@kit.edu>"]
 license = "GPL-3.0-only"
@@ -10,23 +10,30 @@ packages = [
 ]
 
 [tool.poetry.dependencies]
-python = ">=3.9,<3.12"
+python = ">=3.11,<3.12"
 numpy = "^2.3.5"
-pandas = "^2.3.3"
+pandas = {version = "^2.3.3", optional = true}
 scipy = "^1.16.3"
-scikit-learn = "^1.8.0"
-matplotlib = "^3.10.8"
-yappi = "^1.7.3"
-torch = "^2.9.1"
-h5py = "^3.15.1"
+scikit-learn = {version = "^1.8.0", optional = true}
+torch = {version = "^2.9.1", optional = true}
+h5py = {version = "^3.15.1", optional = true}
+cloudpickle = "^3.1"
 optuna = "^4.6.0"
 cmaes = "^0.12.0"
-ray = {extras = ["default,train,tune"], version = "^2.52.1"}
-openpyxl = "^3.1.5"
+ray = {version = "^2.52.1", optional = true}
+openpyxl = {version = "^3.1.5", optional = true}
 filelock = "^3.19.1"
-pbe-core = "^0.7"
-dpbe = "^0.7"
-mcpbe = "^0.7"
+pbe-core = {version = "^0.7", optional = true}
+dpbe = {version = "^0.7", optional = true}
+mcpbe = {version = "^0.8", optional = true}
+
+[tool.poetry.extras]
+excel = ["pandas", "openpyxl", "pbe-core"]
+hdf5 = ["h5py"]
+discrete = ["dpbe", "scikit-learn"]
+weighted-mc = ["mcpbe"]
+parallel = ["ray"]
+gp = ["torch"]
 
 [build-system]
 requires = ["poetry-core"]

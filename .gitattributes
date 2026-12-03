@@ -1,0 +1,6 @@
+# Preserve the original bytes of frozen inputs and archived scripts on checkout.
+mcpbe/tests/fixtures/wmcpbe_refactor/dry_trajectories.json -text
+mcpbe/src/wmcpbe_old_1126/** -text
+tmp/2*T*Z*/** -text
+tmp/mcpbe/** -text
+tmp/scripts/** -text

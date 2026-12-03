@@ -1,9 +1,9 @@
-﻿import numpy as np
-from pbe_core.func.jit_mcpbe import (
+import numpy as np
+from .kernels.sampling import (
     nb_fenwick_add,
     nb_fenwick_build,
     nb_fenwick_update,
-    nb_fenwick_append_arrays,
+    nb_fenwick_append_inplace,
     nb_fenwick_remove_swap_last,
     nb_fenwick_prefix_sum_1based,
 )  # local numba kernels
@@ -47,7 +47,7 @@ class FenwickSampler:
             return float(nb_fenwick_prefix_sum_1based(self._tree, self._n))
 
     def asarray(self) -> np.ndarray:
-        return self._w.copy()
+        return self._w[:self._n].copy()
 
     # --- updates ---
     def _add(self, idx: int, delta: float):
@@ -70,7 +70,14 @@ class FenwickSampler:
             w = 0.0
 
         old_n = self._n
-        self._tree, self._w = nb_fenwick_append_arrays(self._tree, self._w, old_n, w)
+        if old_n == self._w.size:
+            capacity = max(8, old_n + old_n // 2 + 1)
+            weights = np.empty(capacity)
+            tree = np.empty(capacity + 1)
+            weights[:old_n] = self._w
+            tree[:old_n + 1] = self._tree
+            self._w, self._tree = weights, tree
+        nb_fenwick_append_inplace(self._tree, self._w, old_n, w)
         self._n = old_n + 1
 
     def remove(self, idx: int):
@@ -83,10 +90,7 @@ class FenwickSampler:
 
         nb_fenwick_remove_swap_last(self._tree, self._w, n, idx)
 
-        new_n = n - 1
-        self._n = new_n
-        self._w = self._w[:new_n]
-        self._tree = self._tree[: new_n + 1]
+        self._n = n - 1
 
     # --- sampling ---
     def prefix_sum_search(self, s: float) -> int:

@@ -103,10 +103,10 @@ class TestPhase1ParameterScan(unittest.TestCase):
         config = _full_scan_config()
         cases = SCAN_MODULE.build_scan_cases(config)
         with self.assertRaises(ValueError):
-            SCAN_MODULE._validate_config_values(replace(config, model_kind="unknown"), cases)
+            SCAN_MODULE._validate_config_values(replace(config, mixed_model_kind="unknown"), cases)
         with self.assertRaises(ValueError):
             SCAN_MODULE._validate_config_values(
-                replace(config, model_logV_bounds=(2.0, 2.0)), cases
+                replace(config, mixed_model_logV_bounds=(2.0, 2.0)), cases
             )
         with self.assertRaises(ValueError):
             SCAN_MODULE._validate_config_values(
@@ -146,8 +146,8 @@ class TestPhase1ParameterScan(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             missing_assets = replace(
                 config,
-                model_path=Path(directory) / "missing.pkl",
-                aggregate_pool_root=Path(directory) / "missing_pool",
+                mixed_model_path=Path(directory) / "missing.pkl",
+                mixed_aggregate_pool_root=Path(directory) / "missing_pool",
             )
             with self.assertRaises(FileNotFoundError):
                 SCAN_MODULE._validate_assets(missing_assets)
@@ -155,45 +155,24 @@ class TestPhase1ParameterScan(unittest.TestCase):
             existing_model.touch()
             missing_pool = replace(
                 config,
-                model_path=existing_model,
-                aggregate_pool_root=Path(directory) / "missing_pool",
+                mixed_model_path=existing_model,
+                mixed_aggregate_pool_root=Path(directory) / "missing_pool",
             )
             with self.assertRaises(FileNotFoundError):
                 SCAN_MODULE._validate_assets(missing_pool)
 
-    def test_refresh_classification(self) -> None:
-        lmc_refresh = SCAN_MODULE.classify_parameter_changes(("MAS", "gamma"))
-        self.assertFalse(lmc_refresh.rebuild_particles)
-        self.assertTrue(lmc_refresh.rebuild_lmc)
-        self.assertTrue(lmc_refresh.rebuild_samplers)
-
-        particle_refresh = SCAN_MODULE.classify_parameter_changes(("X1",))
-        self.assertTrue(particle_refresh.rebuild_particles)
-        self.assertFalse(particle_refresh.rebuild_lmc)
-        self.assertTrue(particle_refresh.rebuild_samplers)
-
-        time_only = SCAN_MODULE.classify_parameter_changes(("end_time",))
-        self.assertFalse(time_only.rebuild_particles)
-        self.assertFalse(time_only.rebuild_lmc)
-        self.assertFalse(time_only.rebuild_samplers)
-
-        packet_refresh = SCAN_MODULE.classify_parameter_changes(
-            ("break_dW_const", "agg_dW_const")
-        )
-        self.assertFalse(packet_refresh.rebuild_particles)
-        self.assertFalse(packet_refresh.rebuild_lmc)
-        self.assertTrue(packet_refresh.rebuild_samplers)
-
-        self.assertFalse(hasattr(SCAN_MODULE.DEFAULT_CONFIG, "break_dW_max"))
-        self.assertFalse(hasattr(SCAN_MODULE.DEFAULT_CONFIG, "agg_dW_max"))
-        self.assertFalse(hasattr(SCAN_MODULE.DEFAULT_CONFIG, "agg_dW_min"))
-
-        reconstruction_only = SCAN_MODULE.classify_parameter_changes(
-            ("recon_enable", "recon_N_max", "recon_RS_target")
-        )
-        self.assertFalse(reconstruction_only.rebuild_particles)
-        self.assertFalse(reconstruction_only.rebuild_lmc)
-        self.assertFalse(reconstruction_only.rebuild_samplers)
+    def test_case_recipe_owns_model_population_clock_and_packets(self) -> None:
+        cfg = _full_scan_config()
+        case = replace(SCAN_MODULE.build_scan_cases(cfg)[0], MAS=.5, gamma=2., X1=.25)
+        cfg = replace(cfg, end_time=1., break_dW_const=2., agg_dW_const=3.)
+        recipe = SCAN_MODULE.build_case_recipe(cfg, case, 42)
+        self.assertEqual(recipe.breakage.aggregate.mixed_mas, .5)
+        self.assertEqual(recipe.breakage.aggregate.gamma, 2.)
+        self.assertEqual(recipe.breakage.fragments.load_amplitudes, (2.,))
+        self.assertEqual(recipe.run.output_times[-1], 1.)
+        self.assertEqual(recipe.numerics.break_packet_weight, 2.)
+        self.assertEqual(recipe.numerics.agg_packet_weight, 3.)
+        np.testing.assert_array_equal(recipe.initial.component_volumes[0], .25 * cfg.initial_particle_volume)
 
     def test_explicit_monodisperse_initial_state_and_reconstruction_transfer(self) -> None:
         config = SCAN_MODULE.DEFAULT_CONFIG
@@ -232,21 +211,13 @@ class TestPhase1ParameterScan(unittest.TestCase):
         self.assertEqual(modified.initial_represented_particle_count, 7.5)
         self.assertEqual(modified.initial_represented_total_volume, 600.0)
 
-        solver = SCAN_MODULE.MCPBESolver(
-            dim=2,
-            t_vec=np.array([0.0, 1.0]),
-            load_attr=False,
-            init=False,
-            seed=42,
-        )
         case = SCAN_MODULE.build_scan_cases(modified)[0]
-        SCAN_MODULE.apply_case_to_solver(solver, modified, case)
-        self.assertEqual(solver.a0, 7.5)
-        self.assertTrue(solver.recon_enable)
-        self.assertEqual(solver.recon_method, "4PM")
-        self.assertEqual(solver.recon_N_max, 90)
-        self.assertEqual(solver.recon_every_events, 7)
-        self.assertEqual(solver.recon_tail_protect, 4)
+        recipe = SCAN_MODULE.build_case_recipe(modified, case, 42)
+        self.assertEqual(recipe.initial.weights.sum(), 7.5)
+        self.assertEqual(recipe.reconstruction.method, "4PM")
+        self.assertEqual(recipe.reconstruction.max_particles, 90)
+        self.assertEqual(recipe.reconstruction.every_events, 7)
+        self.assertEqual(recipe.reconstruction.tail_protect, 4)
 
     def test_h5_write_csv_and_strict_resume(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -317,6 +288,11 @@ class TestPhase1ParameterScan(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "fingerprint"):
                 changed = replace(config, recon_N_max=config.recon_N_max + 1)
                 SCAN_MODULE.prepare_result_file(changed, SCAN_MODULE.build_scan_cases(changed))
+
+            with h5py.File(config.result_path, "a") as h5_file:
+                del h5_file.attrs["live_fracture_model"]
+            with self.assertRaisesRegex(ValueError, "Different live fracture model"):
+                SCAN_MODULE.prepare_result_file(config, cases)
 
 
 if __name__ == "__main__":

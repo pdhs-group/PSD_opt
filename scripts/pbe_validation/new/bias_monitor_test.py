@@ -37,9 +37,14 @@ def _bootstrap_project_paths() -> None:
 
 _bootstrap_project_paths()
 
-from validation import MIN, CaseConfig, WMCPBEVariantConfig  # noqa: E402
+from validation import (
+    MIN, CaseConfig, WMCPBEVariantConfig,
+    wmcpbe_validation_settings, build_wmcpbe_recipe,
+)
 from pbe_core.plotter.plotter_new import PaperPlotter  # noqa: E402
-from wmcpbe import MCPBESolver  # noqa: E402
+from wmcpbe.config import ExplicitPopulation
+from wmcpbe.routes import create_solver
+from dataclasses import replace
 
 
 @dataclass
@@ -233,15 +238,22 @@ class BiasMonitorTest1D:
         return mu
 
     def _run_variant(self, variant: WMCPBEVariantConfig, volumes: np.ndarray, weights: np.ndarray) -> StandardMethodResult:
-        template = self._build_solver_template(variant)
+        controls = dict(recon_enable=True, recon_N_max=2000, recon_method="2PM",
+                        recon_bins=100, recon_RS_target=1000, break_dW_const=100.0,
+                        process_type="breakage", pl_v=1.0)
+        controls.update(variant.attrs)
+        settings = wmcpbe_validation_settings(self.case, controls)
+        initial = ExplicitPopulation(np.asarray(volumes)[None, :], np.asarray(weights), 1.0)
+        recipe = build_wmcpbe_recipe(self.case, variant, initial, settings)
         seed_sequence = np.random.SeedSequence(variant.base_seed)
         seeds = seed_sequence.spawn(variant.repeats)
         repeat_moments: List[np.ndarray] = []
 
         time_start = time.time()
         for seed in seeds:
-            solver = self._instantiate_solver(template, volumes, weights, int(seed.generate_state(1)[0]))
-            solver.solve(maxiter=variant.maxiter)
+            run = replace(recipe.run, seed=int(seed.generate_state(1)[0]))
+            solver = create_solver(replace(recipe, run=run))
+            solver.solve()
             moments, _ = solver.calc_moments_over_time(max_i=2, max_j=0, normalize=True)
             repeat_moments.append(np.asarray(moments, dtype=float))
         elapsed = time.time() - time_start
@@ -256,62 +268,6 @@ class BiasMonitorTest1D:
             cpu_time_s=elapsed,
             attrs=copy.deepcopy(variant.attrs),
         )
-
-    def _build_solver_template(self, variant: WMCPBEVariantConfig) -> MCPBESolver:
-        solver = MCPBESolver(
-            dim=1,
-            t_vec=self.case.t_vec,
-            verbose=True,
-            load_attr=False,
-            init=False,
-            seed=variant.base_seed,
-        )
-        solver.process_type = "breakage"
-        solver.BREAKRVAL = 1
-        solver.BREAKFVAL = 2
-        solver.pl_P1 = float(self.case.p1)
-        solver.pl_P2 = 1
-        solver.pl_v = 1.0
-        solver.pl_q = 1.0
-        solver.Vc = 1.0
-        solver.a0 = int(variant.attrs.get("a0", 5000))
-        solver.recon_enable = bool(variant.attrs.get("recon_enable", True))
-        solver.recon_N_max = int(variant.attrs.get("recon_N_max", 2000))
-        solver.recon_method = str(variant.attrs.get("recon_method", "2PM"))
-        solver.recon_bins = int(variant.attrs.get("recon_bins", 100))
-        solver.recon_RS_target = int(variant.attrs.get("recon_RS_target", 1000))
-        solver.break_dW_mode = "const"
-        delta_w = float(variant.attrs.get("break_dW_max", 100.0))
-        solver.break_dW_min = float(variant.attrs.get("break_dW_min", delta_w))
-        solver.break_dW_max = delta_w
-        for key, value in variant.attrs.items():
-            setattr(solver, key, value)
-        return solver
-
-    def _instantiate_solver(
-        self,
-        template: MCPBESolver,
-        volumes: np.ndarray,
-        weights: np.ndarray,
-        seed: int,
-    ) -> MCPBESolver:
-        solver = copy.deepcopy(template)
-        solver.seed = seed
-        solver._rng = np.random.default_rng(seed)
-        n_init = volumes.size
-        v_flat = np.zeros((2, n_init), dtype=float)
-        v_flat[0, :] = volumes
-        v_flat[1, :] = volumes
-        solver._initialize_particles(init_Vc=False, V_flat=v_flat)
-        a = int(solver.a_tot)
-        solver.W[:a] = np.asarray(weights, dtype=float)
-        solver.W0 = solver.W[:a].copy()
-        solver.W0_save = [solver.W0.copy()]
-        solver.W_save = [solver.W[:a].copy()]
-        solver.W_save_left = [solver.W[:a].copy()]
-        solver._init_lmc()
-        solver._initialize_samplers()
-        return solver
 
     def _next_export_path(self, method_name: str, suffix: str = "") -> Path:
         base = self._slugify(method_name)
@@ -404,7 +360,7 @@ if __name__ == "__main__":
             attrs={
                 "a0": a0,
                 "V_eff_init": V_eff_init,
-                "break_dW_max": 100.0,
+                "break_dW_const": 100.0,
                 "recon_enable": True,
                 "recon_N_max": 2000,
                 "recon_method": "2PM",

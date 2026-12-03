@@ -9,6 +9,7 @@ import sys
 import time
 import warnings
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -45,7 +46,10 @@ from validation import (  # noqa: E402
     WMCPBEVariantConfig,
 )
 from pbe_core.plotter.plotter_new import PaperPlotter  # noqa: E402
-from wmcpbe import MCPBESolver  # noqa: E402
+from wmcpbe.config import ExplicitPopulation
+from wmcpbe.repeats import _run_repeat_records
+from wmcpbe.routes import create_solver
+from validation import wmcpbe_validation_settings, build_wmcpbe_recipe
 
 
 @dataclass
@@ -446,7 +450,7 @@ class PBEValidationAdvanced:
                 data[key] = [value] * x_grid.size
         return pd.DataFrame(data)
 
-    def run(self) -> AdvancedValidationResult:
+    def run(self, on_variant=None) -> AdvancedValidationResult:
         canonical = self.runner.build_canonical_initial_state()
         base_result = ValidationResult(
             time=self.config.case.t_vec.copy(),
@@ -492,6 +496,8 @@ class PBEValidationAdvanced:
         for variant in self.config.wmcpbe_variants:
             if not variant.enabled:
                 continue
+            if on_variant is not None:
+                on_variant(variant.name)
             wm_artifacts = self._run_wmcpbe_variant(
                 variant=variant,
                 canonical=canonical,
@@ -567,16 +573,16 @@ class PBEValidationAdvanced:
                         "final_rel_err": entry["final_rel_err"],
                         "aggregated_error": result.aggregated_errors[method_name],
                         "aggregated_error_variance": aggregated_error_variance,
-                        "cpu_time_total_s": cpu_time_total,
-                        "cpu_time_mean_s": cpu_time_mean,
+                        "wall_time_total_s": cpu_time_total,
+                        "wall_time_mean_s": cpu_time_mean,
                         "sim_agg_events_mean": sim_agg_events,
                         "sim_break_events_mean": sim_break_events,
                         "sim_total_events_mean": sim_total_events,
-                        "mean_sim_events_cpu_time_s": mean_sim_events_cpu_time,
+                        "mean_sim_events_wall_time_s": mean_sim_events_cpu_time,
                         "real_agg_events_mean": real_agg_events,
                         "real_break_events_mean": real_break_events,
                         "real_total_events_mean": real_total_events,
-                        "mean_events_cpu_time_s": mean_events_cpu_time,
+                        "mean_events_wall_time_s": mean_events_cpu_time,
                     }
                 )
         self._write_excel_book(
@@ -627,14 +633,14 @@ class PBEValidationAdvanced:
                 )
             print(f"  Aggregated error = {result.aggregated_errors[method_name]:.6e}")
             print(f"  Aggregated error variance = {aggregated_error_variance:.6e}")
-            print(f"  CPU time (total) = {cpu_time_total:.3f} s")
-            print(f"  CPU time (mean)  = {cpu_time_mean:.3f} s")
+            print(f"  Wall time (total) = {cpu_time_total:.3f} s")
+            print(f"  Wall time (mean)  = {cpu_time_mean:.3f} s")
             print(f"  Mean sim agg     = {sim_agg_events:.6e}")
             print(f"  Mean sim break   = {sim_break_events:.6e}")
-            print(f"  Mean sim-event CPU = {mean_sim_events_cpu_time:.6e} s/event")
+            print(f"  Mean sim-event wall time = {mean_sim_events_cpu_time:.6e} s/event")
             print(f"  Mean real agg    = {real_agg_events:.6e}")
             print(f"  Mean real break  = {real_break_events:.6e}")
-            print(f"  Mean real-event CPU = {mean_events_cpu_time:.6e} s/event")
+            print(f"  Mean real-event wall time = {mean_events_cpu_time:.6e} s/event")
             print("")
 
     def plot_psd_snapshot(
@@ -647,6 +653,8 @@ class PBEValidationAdvanced:
         total: bool = False,
         q0: bool = False,
         q3: bool = False,
+        reference_snapshots=None,
+        reference_label=None,
     ) -> Dict[str, plt.Figure]:
         figures: Dict[str, plt.Figure] = {}
         export_stem = self._next_export_stem(
@@ -660,7 +668,12 @@ class PBEValidationAdvanced:
 
         ordered = list(result.psd_counts.keys()) if method_names is None else list(method_names)
         ref_name = "WMCPBE (ref)" if "WMCPBE (ref)" in result.psd_counts else None
-        ref_2d = None if ref_name is None else result.psd_counts[ref_name][t_index]
+        common_ref = None if ref_name is None else result.psd_counts[ref_name][t_index]
+        if reference_snapshots is not None:
+            ref_name = reference_label
+
+        def reference_for(name):
+            return common_ref if reference_snapshots is None else reference_snapshots[name]
         export_sheets: Dict[str, pd.DataFrame] = {}
         export_metadata: Dict[str, object] = {
             "time_index": t_index,
@@ -688,6 +701,7 @@ class PBEValidationAdvanced:
                 if name not in result.psd_counts:
                     continue
                 family = result.base_result.methods[name].family if name in result.base_result.methods else "dpbe"
+                ref_2d = reference_for(name)
                 l1 = np.nan if ref_2d is None else self._relative_l1(result.psd_counts[name][t_index], ref_2d)
                 self.plotter.plot_wireframe(
                     ax,
@@ -721,6 +735,7 @@ class PBEValidationAdvanced:
                     continue
                 family = result.base_result.methods[name].family if name in result.base_result.methods else "dpbe"
                 label = name
+                ref_2d = reference_for(name)
                 if ref_2d is not None:
                     l1 = self._relative_l1(result.psd_counts[name][t_index], ref_2d)
                     label = f"{name} | L1={l1:.3e}"
@@ -738,11 +753,12 @@ class PBEValidationAdvanced:
             y_axis = result.reference_y_centers
             x_axis_plot = self._axis_for_plot(x_axis, log_scale=True)
             y_axis_plot = self._axis_for_plot(y_axis, log_scale=True)
-            ref_mx = None if ref_2d is None else np.sum(ref_2d, axis=1)
-            ref_my = None if ref_2d is None else np.sum(ref_2d, axis=0)
             for name in ordered:
                 if name not in result.psd_counts:
                     continue
+                ref_2d = reference_for(name)
+                ref_mx = None if ref_2d is None else np.sum(ref_2d, axis=1)
+                ref_my = None if ref_2d is None else np.sum(ref_2d, axis=0)
                 family = result.base_result.methods[name].family if name in result.base_result.methods else "dpbe"
                 mean_xy = result.psd_counts[name][t_index]
                 mx = np.sum(mean_xy, axis=1)
@@ -811,14 +827,13 @@ class PBEValidationAdvanced:
             fig, ax = self.plotter.figure()
             total_axis, _ = self._build_total_support(result.reference_x_centers, result.reference_y_centers)
             total_axis_plot = self._axis_for_plot(total_axis, log_scale=True)
-            ref_total = None if ref_2d is None else self._collapse_total_distribution(
-                ref_2d,
-                result.reference_x_centers,
-                result.reference_y_centers,
-            )
             for name in ordered:
                 if name not in result.psd_counts:
                     continue
+                ref_2d = reference_for(name)
+                ref_total = None if ref_2d is None else self._collapse_total_distribution(
+                    ref_2d, result.reference_x_centers, result.reference_y_centers,
+                )
                 family = result.base_result.methods[name].family if name in result.base_result.methods else "dpbe"
                 total_mean = self._collapse_total_distribution(
                     result.psd_counts[name][t_index],
@@ -1040,13 +1055,13 @@ class PBEValidationAdvanced:
                 {
                     "method": name,
                     "family": family,
-                    "cpu_time_s": cpu_time,
+                    "wall_time_s": cpu_time,
                     "aggregated_error": score,
                 }
             )
         self.plotter.finalize_axes(
             ax,
-            xlabel="CPU time / s",
+            xlabel="Wall time / s",
             ylabel="Aggregated moment error / $-$",
             title="Error-time Pareto view",
         )
@@ -1055,7 +1070,7 @@ class PBEValidationAdvanced:
         self._write_excel_book(
             method_name="plot_error_time_pareto",
             metadata={
-                "x_label": "CPU time / s",
+                "x_label": "Wall time / s",
                 "y_label": "Aggregated moment error / -",
                 "reference": "Analytical Solution",
             },
@@ -1122,12 +1137,12 @@ class PBEValidationAdvanced:
         self.runner._initialize_dpbe_solver(solver, variant)
         self.runner._apply_case_params(solver)
 
-        time_start = time.time()
+        time_start = time.perf_counter()
         solver.core.calc_F_M()
         solver.core.calc_B_R()
         solver.core.calc_int_B_F()
         solver.core.solve_PBE()
-        elapsed = time.time() - time_start
+        elapsed = time.perf_counter() - time_start
 
         moments = solver.post.calc_mom_t()
         psd_stack = self._build_dpbe_psd_stack(solver)
@@ -1159,52 +1174,25 @@ class PBEValidationAdvanced:
         y_edges: np.ndarray,
         reference_moments: np.ndarray,
     ) -> WMCPBERunArtifacts:
-        solver_template = MCPBESolver(
-            dim=self.config.case.dim,
-            t_vec=self.config.case.t_vec,
-            verbose=True,
-            load_attr=False,
-            init=False,
+        settings = wmcpbe_validation_settings(
+            self.config.case, variant.attrs,
+            reference_volume=self.runner._compute_reference_v0_from_case(),
         )
-        solver_template.a0 = 100000
-        solver_template.CDF_method = "disc"
-        solver_template.G = self.config.case.g
-        solver_template.process_type = self.config.case.process
-        solver_template.alpha_prim = np.ones(self.config.case.dim ** 2)
-        solver_template.break_dW_const = 1.0
-        solver_template.agg_dW_const = 1.0
-        solver_template.recon_enable = True
-        solver_template.V_eff_init = 1000
-        solver_template.recon_N_max = 4000
-        solver_template.recon_method = "4PMC"
-        solver_template.recon_bins = 30
-        solver_template.recon_RS_target = 1000
-        self.runner._apply_case_params(solver_template)
-        self.runner._apply_attrs(solver_template, variant.attrs)
-
         ref_solver = self.runner._build_reference_dpbe_initialized()
-        weighted_init = int(getattr(solver_template, "V_eff_init", 0) or 0) > 0
         vc, v_flat, w_init = self.runner._build_mc_initial_particles(
-            ref_solver,
-            canonical.n0,
-            int(solver_template.a0),
-            weighted_init=weighted_init,
+            ref_solver, canonical.n0, int(settings["a0"]),
+            weighted_init=int(settings["V_eff_init"]) > 0,
         )
-
-        time_start = time.time()
-        repeat_records, _ = solver_template._run_repeat_records(
+        collect = self._prepare_repeat_call(variant, settings, vc, v_flat, w_init)
+        time_start = time.perf_counter()
+        repeat_records, _ = collect(
             N=variant.repeats,
             base_seed=variant.base_seed,
-            maxiter=variant.maxiter,
-            init_Vc=False,
-            Vc=vc,
-            V_flat=v_flat,
-            W_init=w_init,
             workers=variant.workers,
             collect_hist2d_edges=(x_edges, y_edges),
             collect_event_stats=True,
         )
-        elapsed = time.time() - time_start
+        elapsed = time.perf_counter() - time_start
 
         if not repeat_records:
             raise RuntimeError("WMCPBE repeat execution produced no completed results.")
@@ -1321,12 +1309,19 @@ class PBEValidationAdvanced:
             repeat_seed_info=repeat_seed_info,
         )
 
+    def _prepare_repeat_call(self, variant, settings, vc, v_flat, w_init):
+        if w_init is None:
+            w_init = np.ones(v_flat.shape[1])
+        initial = ExplicitPopulation(v_flat[:self.config.case.dim], w_init, vc)
+        solver = create_solver(build_wmcpbe_recipe(self.config.case, variant, initial, settings))
+        return partial(_run_repeat_records, solver)
+
     def _build_wmcpbe_psd_stack(self, solver, x_edges: np.ndarray, y_edges: np.ndarray) -> np.ndarray:
-        t_count = min(len(solver.V_save), len(solver.W_save), len(solver.t_vec))
+        t_count = min(len(solver.results.V_save), len(solver.results.W_save), len(solver.t_vec))
         stack = []
         for tidx in range(t_count):
-            v_snap = np.asarray(solver.V_save[tidx], dtype=float)
-            w_snap = np.asarray(solver.W_save[tidx], dtype=float)
+            v_snap = np.asarray(solver.results.V_save[tidx], dtype=float)
+            w_snap = np.asarray(solver.results.W_save[tidx], dtype=float)
             hist, _, _ = np.histogram2d(
                 v_snap[0, :],
                 v_snap[1, :],

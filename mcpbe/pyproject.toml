@@ -1,24 +1,25 @@
 [tool.poetry]
 name = "mcpbe"
-version = "0.7.0"
-description = "Monte Carlo Population Balance Equation solvers, including weighted MCPBE variants."
+version = "0.8.0"
+description = "Weighted Monte Carlo PBE solver for dry particles and wet granulation."
 authors = ["HR94 <haoran.ji@kit.edu>"]
 license = "GPL-3.0-only"
 readme = "README.md"
 packages = [
     { include = "mcpbe", from = "src" },
     { include = "wmcpbe", from = "src" },
-    { include = "wmcpbe_granulation", from = "src" },
-    { include = "wmcpbe_recon_debug", from = "src" },
 ]
 
 [tool.poetry.dependencies]
-python = ">=3.9,<3.12"
+python = ">=3.11,<3.12"
 numpy = "^2.3.5"
 numba = "^0.63.1"
-scipy = "^1.16.3"
-matplotlib = "^3.10.8"
-pbe-core = "^0.7"
+lmc = {version = "^0.7.1", optional = true}
+breakage-rate-model = {version = "^0.7", optional = true}
+
+[tool.poetry.extras]
+live-lmc = ["lmc"]
+energy = ["breakage-rate-model"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -32,6 +32,12 @@ from breakage_rate_model.parametric_model import ParametricEnergyModel  # noqa: 
 from breakage_rate_model.powerlaw_separable import PowerLawSeparableModel  # noqa: E402
 from lmc.agg_pool_npz_sqlite import AggPool  # noqa: E402
 from wmcpbe import MCPBESolver  # noqa: E402
+from wmcpbe.config import (
+    RunRecipe, RunConfig, NumericsConfig, ExplicitPopulation, AgglomerationConfig,
+    BreakageConfig, AggregateParameters, EnergyBreakageRate, LiveLMCFragments,
+    ReconstructionConfig,
+)
+from wmcpbe.routes import create_solver
 
 
 # =============================================================================
@@ -104,16 +110,7 @@ N_TIME_POINTS = 11
 MAX_EVENTS = 100_000
 VERBOSE_SOLVER = True
 
-# Breakage controls.  The energy surrogate supplies the breakage rate; the
-# remaining values stay explicit for compatibility with the solver interface.
-BREAKRVAL = 1
-BREAKFVAL = 2
-PL_V = 2.0
-PL_Q = 1.0
-PL_P1 = 1.0
-PL_P2 = 1.0
-PL_P3 = 1.0
-PL_P4 = 1.0
+# Breakage controls for the energy-surrogate rate and live-LMC fragments.
 BREAK_DW_CONST = 1.0
 LAMBDA_E = 1e-6
 ENERGY_EXPONENT = 1.0
@@ -214,14 +211,6 @@ class StudyConfig:
     n_time_points: int
     max_events: int
     verbose_solver: bool
-    BREAKRVAL: int
-    BREAKFVAL: int
-    pl_v: float
-    pl_q: float
-    pl_P1: float
-    pl_P2: float
-    pl_P3: float
-    pl_P4: float
     break_dW_const: float
     lambda_E: float
     energy_exp: float
@@ -298,15 +287,6 @@ class ScanCase:
         }
 
 
-@dataclass(frozen=True)
-class RefreshRequirements:
-    """Explicit dependency information for editing an initialized solver."""
-
-    rebuild_particles: bool
-    rebuild_lmc: bool
-    rebuild_samplers: bool
-
-
 def build_default_config() -> StudyConfig:
     """Collect the editable Spyder constants into one serializable object."""
     config = StudyConfig(
@@ -347,14 +327,6 @@ def build_default_config() -> StudyConfig:
         n_time_points=N_TIME_POINTS,
         max_events=MAX_EVENTS,
         verbose_solver=VERBOSE_SOLVER,
-        BREAKRVAL=BREAKRVAL,
-        BREAKFVAL=BREAKFVAL,
-        pl_v=PL_V,
-        pl_q=PL_Q,
-        pl_P1=PL_P1,
-        pl_P2=PL_P2,
-        pl_P3=PL_P3,
-        pl_P4=PL_P4,
         break_dW_const=BREAK_DW_CONST,
         lambda_E=LAMBDA_E,
         energy_exp=ENERGY_EXPONENT,
@@ -475,132 +447,68 @@ def build_initial_state(config: StudyConfig, X1: float) -> tuple[np.ndarray, np.
     return V_flat, W_init
 
 
-def apply_case_to_solver(solver: MCPBESolver, config: StudyConfig, case: ScanCase) -> None:
-    """Apply static physics and one scan point before solver initialization."""
-    solver.process_type = config.process_type
-    # ``init_Vc=False`` below means a0 is informational only; retain the
-    # physical represented count for state diagnostics rather than the number
-    # of computational columns.
-    solver.a0 = config.initial_represented_particle_count
-    solver.Vc = config.control_volume
-    solver.G = config.G
-    solver.COLEVAL = config.COLEVAL
-    solver.CORR_BETA = config.CORR_BETA
-    solver.alpha_prim = np.asarray(config.alpha_prim, dtype=float)
-    solver.agg_dW_const = config.agg_dW_const
-
-    solver.BREAKRVAL = config.BREAKRVAL
-    solver.BREAKFVAL = config.BREAKFVAL
-    solver.pl_v = config.pl_v
-    solver.pl_q = config.pl_q
-    solver.pl_P1 = config.pl_P1
-    solver.pl_P2 = config.pl_P2
-    solver.pl_P3 = config.pl_P3
-    solver.pl_P4 = config.pl_P4
-    solver.break_dW_const = config.break_dW_const
-
-    solver.recon_enable = config.recon_enable
-    solver.recon_method = config.recon_method
-    solver.recon_N_max = config.recon_N_max
-    solver.recon_every_events = config.recon_every_events
-    solver.recon_bins = config.recon_bins
-    solver.recon_grid_log = config.recon_grid_log
-    solver.recon_tail_protect = config.recon_tail_protect
-    solver.recon_cooldown_events = config.recon_cooldown_events
-    solver.recon_RS_target = config.recon_RS_target
-    solver.recon_RS_min_per_cell = config.recon_RS_min_per_cell
-    solver.recon_RS_max_per_cell = config.recon_RS_max_per_cell
-    solver.recon_QMX_q_small = config.recon_QMX_q_small
-    solver.recon_QMX_q_tail = config.recon_QMX_q_tail
-    solver.recon_QMX_small_method = config.recon_QMX_small_method
-    solver.recon_QMX_mid_method = config.recon_QMX_mid_method
-    solver.recon_QMX_tail_method = config.recon_QMX_tail_method
-    solver.recon_4pm_eps_w = config.recon_4pm_eps_w
-    solver.recon_4pm_cond_max = config.recon_4pm_cond_max
-    solver.recon_4pmc_eps_var = config.recon_4pmc_eps_var
-
-    solver.use_lmc_live = True
-    solver.lmc_mixed_pool_dir = str(config.mixed_aggregate_pool_root)
-    solver.lmc_pure_pool_dir = str(config.pure_aggregate_pool_root)
-    solver.lmc_A0_runtime = config.lmc_A0_runtime
-    solver.lmc_Df = config.Df
-    solver.lmc_mixed_MAS = case.MAS
-    solver.lmc_pure_MAS = config.pure_pool_MAS
-    solver.lmc_NO_FRAG = config.NO_FRAG
-    solver.lmc_gamma = case.gamma
-    solver.lmc_int_bre = config.int_bre
-    solver.lmc_STR = np.asarray(case.STR, dtype=float)
-    solver.lmc_allow_loops = True
-    solver.lmc_accept_all_cracks = False
-    solver.lmc_use_weighted_start = False
-    solver.lmc_delta_cells = config.delta_cells
-    solver.lmc_warn_pool_out_of_bounds = config.warn_pool_out_of_bounds
-
-    solver.lmc_use_breakage_model = True
-    solver.lmc_mixed_breakage_model_kind = config.mixed_model_kind
-    solver.lmc_pure_breakage_model_kind = config.pure_model_kind
-    solver.lmc_mixed_breakage_model_path = str(config.mixed_model_path)
-    solver.lmc_pure_breakage_model_path = str(config.pure_model_path)
-    solver.lmc_mixed_breakage_model_logV_bounds = config.mixed_model_logV_bounds
-    solver.lmc_pure_breakage_model_logV_bounds = config.pure_model_logV_bounds
-    solver.lmc_warn_model_extrapolation = config.warn_model_extrapolation
-    solver.lmc_lambda_E = config.lambda_E
-    solver.lmc_energy_exp = config.energy_exp
-    solver.lmc_rate_min = config.rate_min
-    solver.lmc_rate_max = config.rate_max
-
-
-def classify_parameter_changes(changed_names: Iterable[str]) -> RefreshRequirements:
-    """State the required refresh sequence for a changed initialized solver."""
-    changed = set(changed_names)
-    particle_inputs = {
-        "X1",
-        "initial_compute_particles",
-        "initial_weight_per_compute_particle",
-        "initial_particle_volume",
-        "initial_state",
-    }
-    lmc_inputs = {
-        "MAS", "gamma", "STR", "Df", "NO_FRAG", "int_bre", "lmc_mixed_pool_dir",
-        "lmc_pure_pool_dir", "lmc_mixed_MAS", "lmc_pure_MAS", "lmc_A0_runtime",
-        "mixed_model_kind", "pure_model_kind", "mixed_model_path", "pure_model_path",
-        "mixed_model_logV_bounds", "pure_model_logV_bounds",
-        "lambda_E", "energy_exp", "rate_min", "rate_max",
-    }
-    sampler_inputs = {
-        "process_type", "G", "COLEVAL", "CORR_BETA", "alpha_prim",
-        "agg_dW_const", "break_dW_const", "BREAKRVAL", "BREAKFVAL",
-        "pl_v", "pl_q", "pl_P1", "pl_P2", "pl_P3", "pl_P4",
-    }
-    rebuild_particles = bool(changed & particle_inputs)
-    rebuild_lmc = bool(changed & lmc_inputs)
-    rebuild_samplers = rebuild_particles or rebuild_lmc or bool(changed & sampler_inputs)
-    return RefreshRequirements(rebuild_particles, rebuild_lmc, rebuild_samplers)
-
-
-def refresh_initialized_solver(
-    solver: MCPBESolver,
-    requirements: RefreshRequirements,
-    *,
-    V_flat: Optional[np.ndarray] = None,
-    W_init: Optional[np.ndarray] = None,
-) -> None:
-    """Refresh only the dependencies declared by ``classify_parameter_changes``.
-
-    The phase-1 runner creates fresh trajectories and therefore does not call
-    this helper.  It is included for controlled later reuse in an interactive
-    parameter study.
-    """
-    if requirements.rebuild_particles:
-        if V_flat is None or W_init is None:
-            raise ValueError("Particle refresh requires explicit V_flat and W_init.")
-        solver._initialize_particles(init_Vc=False, V_flat=V_flat, W_init=W_init)
-    if requirements.rebuild_lmc:
-        if solver.lmc_live is not None:
-            solver.lmc_live.close()
-        solver._init_lmc()
-    if requirements.rebuild_samplers:
-        solver._initialize_samplers()
+def build_case_recipe(config: StudyConfig, case: ScanCase, seed: int) -> RunRecipe:
+    """Describe one condition; every realization owns a fresh solver state."""
+    volumes, weights = build_initial_state(config, case.X1)
+    aggregation = None
+    if config.process_type in ("agglomeration", "mix"):
+        aggregation = AgglomerationConfig(
+            kernel=config.COLEVAL, correction=config.CORR_BETA,
+            efficiency=np.asarray(config.alpha_prim), size_model=1,
+            x_sel=0.310601, y_sel=1.06168,
+        )
+    breakage = None
+    if config.process_type in ("breakage", "mix"):
+        breakage = BreakageConfig(
+            rate=EnergyBreakageRate(
+                mixed_model_kind=config.mixed_model_kind,
+                mixed_model_path=str(config.mixed_model_path),
+                pure_model_kind=config.pure_model_kind,
+                pure_model_path=str(config.pure_model_path),
+                mixed_logv_bounds=config.mixed_model_logV_bounds,
+                pure_logv_bounds=config.pure_model_logV_bounds,
+                lambda_energy=config.lambda_E, energy_exponent=config.energy_exp,
+                rate_min=config.rate_min, rate_max=config.rate_max,
+                warn_extrapolation=config.warn_model_extrapolation,
+            ),
+            fragments=LiveLMCFragments(
+                mixed_pool_dir=str(config.mixed_aggregate_pool_root),
+                pure_pool_dir=str(config.pure_aggregate_pool_root),
+                warn_out_of_bounds=config.warn_pool_out_of_bounds,
+            ),
+            aggregate=AggregateParameters(
+                strengths=np.asarray(case.STR), fragment_count=config.NO_FRAG,
+                gamma=case.gamma, fractal_dimension=config.Df,
+                mixed_mas=case.MAS, pure_mas=config.pure_pool_MAS,
+                cell_volume=config.lmc_A0_runtime, interaction_breakage=config.int_bre,
+                delta_cells=config.delta_cells, allow_loops=True,
+                accept_all_cracks=False, weighted_start=False, aspect_ratio=1.0,
+            ),
+        )
+    reconstruction = None
+    if config.recon_enable:
+        reconstruction = ReconstructionConfig(
+            method=config.recon_method, max_particles=config.recon_N_max,
+            every_events=config.recon_every_events, bins=config.recon_bins,
+            log_grid=config.recon_grid_log, tail_protect=config.recon_tail_protect,
+            rs_target=config.recon_RS_target, rs_min_per_cell=config.recon_RS_min_per_cell,
+            rs_max_per_cell=config.recon_RS_max_per_cell,
+            qmx_small=config.recon_QMX_q_small, qmx_tail=config.recon_QMX_q_tail,
+            qmx_small_method=config.recon_QMX_small_method,
+            qmx_mid_method=config.recon_QMX_mid_method,
+            qmx_tail_method=config.recon_QMX_tail_method,
+            cooldown_events=config.recon_cooldown_events,
+            pm4_condition_max=config.recon_4pm_cond_max,
+            pm4_weight_epsilon=config.recon_4pm_eps_w,
+            pm4c_variance_epsilon=config.recon_4pmc_eps_var,
+        )
+    return RunRecipe(
+        initial=ExplicitPopulation(volumes[:2], weights, config.control_volume),
+        run=RunConfig(config.t_vec, int(seed), config.max_events, config.verbose_solver),
+        numerics=NumericsConfig(config.agg_dW_const, config.break_dW_const, False, False, False),
+        shear_rate=config.G, agglomeration=aggregation, breakage=breakage,
+        reconstruction=reconstruction,
+    )
 
 
 def derive_repeat_seeds(config: StudyConfig, case_index: int) -> tuple[int, ...]:
@@ -875,6 +783,8 @@ def prepare_result_file(config: StudyConfig, cases: Sequence[ScanCase]) -> list[
     config.output_directory.mkdir(parents=True, exist_ok=True)
     result_path = config.result_path
     fingerprint = configuration_fingerprint(config)
+    live_fracture = config.process_type in ("breakage", "mix")
+    fracture_version = "lmc_mod_1.1_smoke_load_v1"
 
     if result_path.exists() and not config.resume:
         raise FileExistsError(
@@ -885,6 +795,8 @@ def prepare_result_file(config: StudyConfig, cases: Sequence[ScanCase]) -> list[
     string_dtype = h5py.string_dtype(encoding="utf-8")
     with h5py.File(result_path, "a") as h5_file:
         if "config_json" not in h5_file:
+            if live_fracture:
+                h5_file.attrs["live_fracture_model"] = fracture_version
             h5_file.attrs["format_version"] = 2
             h5_file.attrs["config_fingerprint"] = fingerprint
             h5_file.attrs["config_fingerprint_scheme"] = "numerical_without_runtime_asset_paths_v2"
@@ -913,6 +825,8 @@ def prepare_result_file(config: StudyConfig, cases: Sequence[ScanCase]) -> list[
             h5_file.create_dataset("case_table_json", data=case_json, dtype=string_dtype)
             h5_file.require_group("conditions")
         else:
+            if live_fracture and h5_file.attrs.get("live_fracture_model") != fracture_version:
+                raise ValueError("Different live fracture model in result file. Select a new output directory.")
             stored_fingerprint = _decode_h5_string(h5_file.attrs["config_fingerprint"])
             if stored_fingerprint != fingerprint:
                 if not _stored_config_matches_current(h5_file, config):
@@ -992,17 +906,17 @@ def _extract_repeat_result(solver: MCPBESolver, config: StudyConfig) -> dict[str
         x50[time_index] = solver._invert_cdf_monotone(x_sorted, Q_sorted, q=0.5)
 
     event_columns = (
-        solver.sim_agg_events_save,
-        solver.sim_break_events_save,
-        solver.real_agg_events_save,
-        solver.real_break_events_save,
+        solver.results.sim_agg_events_save,
+        solver.results.sim_break_events_save,
+        solver.results.real_agg_events_save,
+        solver.results.real_break_events_save,
     )
     events = np.column_stack([np.asarray(values, dtype=float) for values in event_columns])
     if events.shape != (expected_t.size, len(_EVENT_NAMES)):
         raise RuntimeError(f"Unexpected event-statistics shape {events.shape}.")
 
     initial_phase_volume = _weighted_phase_volume(solver.V0, solver.W0)
-    final_phase_volume = _weighted_phase_volume(solver.V_save[-1], solver.W_save[-1])
+    final_phase_volume = _weighted_phase_volume(solver.results.V_save[-1], solver.results.W_save[-1])
     if not np.allclose(final_phase_volume, initial_phase_volume, rtol=config.mass_conservation_rtol, atol=0.0):
         raise RuntimeError(
             "Phase-wise represented volume is not conserved: "
@@ -1026,21 +940,9 @@ def _extract_repeat_result(solver: MCPBESolver, config: StudyConfig) -> dict[str
 
 def run_one_repeat(config: StudyConfig, case: ScanCase, seed: int) -> dict[str, Any]:
     """Run one fresh trajectory; reinitialization here is physically required."""
-    V_flat, W_init = build_initial_state(config, case.X1)
-    solver = MCPBESolver(
-        dim=2,
-        t_vec=config.t_vec,
-        verbose=config.verbose_solver,
-        load_attr=False,
-        init=False,
-        seed=int(seed),
-    )
+    solver = create_solver(build_case_recipe(config, case, seed))
     try:
-        apply_case_to_solver(solver, config, case)
-        solver._initialize_particles(init_Vc=False, V_flat=V_flat, W_init=W_init)
-        solver._init_lmc()
-        solver._initialize_samplers()
-        solver.solve(maxiter=config.max_events)
+        solver.solve()
         result = _extract_repeat_result(solver, config)
         result["seed"] = int(seed)
         return result

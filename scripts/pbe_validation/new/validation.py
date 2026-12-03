@@ -25,9 +25,90 @@ import numpy as np
 from dpbe import DPBESolver, ExtruderPBESolver  # noqa: E402
 from qmom import PBMSolver  # noqa: E402
 from wmcpbe import MCPBESolver  # noqa: E402
+from wmcpbe.config import (
+    RunRecipe, RunConfig, NumericsConfig, ExplicitPopulation, AgglomerationConfig,
+    BreakageConfig, AnalyticalBreakageRate, AnalyticalFragments, ReconstructionConfig,
+)
+from wmcpbe.routes import create_solver
 
 
 MIN = 1e-40
+
+def wmcpbe_validation_settings(case, attrs, *, reference_volume=None):
+    """Explicit validation preset; reject unknown experimental controls."""
+    if case.kernel not in ("const", "sum"):
+        raise NotImplementedError(case.kernel)
+    if case.kernel == "sum" and reference_volume is None:
+        raise ValueError("sum-kernel validation requires its reference volume")
+    settings = dict(
+        a0=100000, V_eff_init=1000, process_type=case.process, G=case.g,
+        COLEVAL=3 if case.kernel == "const" else 4,
+        CORR_BETA=case.beta0 if case.kernel == "const" else case.beta0 / reference_volume,
+        alpha_prim=np.ones(case.dim ** 2), SIZEEVAL=1, X_SEL=0.310601, Y_SEL=1.06168,
+        BREAKRVAL=1 if case.kernel == "const" else 2, BREAKFVAL=2,
+        pl_P1=case.p1, pl_P2=case.p2, pl_P3=case.p1, pl_P4=case.p2,
+        pl_v=2.0, pl_q=1.0, break_dW_const=1.0, agg_dW_const=1.0,
+        exp_time_step=False, sum_prop_pair=False, maybe_double_control_volume=False,
+        recon_enable=True, recon_method="4PMC", recon_N_max=4000, recon_every_events=0,
+        recon_bins=30, recon_grid_log=True, recon_tail_protect=100,
+        recon_RS_target=1000, recon_RS_min_per_cell=1, recon_RS_max_per_cell=200,
+        recon_QMX_q_small=0.65, recon_QMX_q_tail=0.95,
+        recon_QMX_small_method="2PM", recon_QMX_mid_method="RS", recon_QMX_tail_method="CAM",
+        recon_cooldown_events=50, recon_4pm_cond_max=1e12,
+        recon_4pm_eps_w=1e-14, recon_4pmc_eps_var=1e-30,
+        VERBOSE=True, mcpbe_debug=False,
+    )
+    unknown = set(attrs) - settings.keys()
+    if unknown:
+        raise ValueError(f"Unknown WMCPBE validation controls: {sorted(unknown)}")
+    settings.update(attrs)
+    return settings
+
+
+def build_wmcpbe_recipe(case, variant, initial, settings):
+    """Convert this experiment's controls to the solver's explicit recipe."""
+    c = settings
+    process = c["process_type"]
+    if process not in ("agglomeration", "breakage", "mix"):
+        raise ValueError(f"Unsupported WMCPBE process {process!r}")
+    aggregation = None
+    if process in ("agglomeration", "mix"):
+        aggregation = AgglomerationConfig(c["COLEVAL"], c["CORR_BETA"], c["alpha_prim"],
+                                          c["SIZEEVAL"], c["X_SEL"], c["Y_SEL"])
+    breakage = None
+    if process in ("breakage", "mix"):
+        breakage = BreakageConfig(
+            AnalyticalBreakageRate(
+                c["BREAKRVAL"], c["pl_P1"], c["pl_P2"], c["pl_P3"], c["pl_P4"],
+                volume_basis=("component_product" if case.dim == 2 and c["BREAKFVAL"] == 1 else "total")
+                if c["BREAKRVAL"] == 2 else None,
+            ),
+            AnalyticalFragments(c["BREAKFVAL"], c["pl_v"], c["pl_q"]),
+        )
+    reconstruction = None
+    if c["recon_enable"]:
+        reconstruction = ReconstructionConfig(
+            method=c["recon_method"], max_particles=c["recon_N_max"],
+            every_events=c["recon_every_events"], bins=c["recon_bins"],
+            log_grid=c["recon_grid_log"], tail_protect=c["recon_tail_protect"],
+            rs_target=c["recon_RS_target"], rs_min_per_cell=c["recon_RS_min_per_cell"],
+            rs_max_per_cell=c["recon_RS_max_per_cell"],
+            qmx_small=c["recon_QMX_q_small"], qmx_tail=c["recon_QMX_q_tail"],
+            qmx_small_method=c["recon_QMX_small_method"], qmx_mid_method=c["recon_QMX_mid_method"],
+            qmx_tail_method=c["recon_QMX_tail_method"], cooldown_events=c["recon_cooldown_events"],
+            pm4_condition_max=c["recon_4pm_cond_max"], pm4_weight_epsilon=c["recon_4pm_eps_w"],
+            pm4c_variance_epsilon=c["recon_4pmc_eps_var"],
+        )
+    return RunRecipe(
+        initial=initial,
+        run=RunConfig(case.t_vec, variant.base_seed, int(variant.maxiter), c["VERBOSE"], c["mcpbe_debug"],
+                      strict_checks=variant.strict_checks),
+        numerics=NumericsConfig(c["agg_dW_const"], c["break_dW_const"], c["exp_time_step"],
+                                c["sum_prop_pair"], c["maybe_double_control_volume"]),
+        shear_rate=c["G"], agglomeration=aggregation, breakage=breakage,
+        reconstruction=reconstruction,
+    )
+
 
 
 @dataclass
@@ -75,6 +156,7 @@ class WMCPBEVariantConfig:
     enabled: bool = True
     aggregate_error_per_repeat: bool = False
     attrs: Dict[str, Any] = field(default_factory=dict)
+    strict_checks: bool = False
 
 
 @dataclass
@@ -217,46 +299,24 @@ class ValidationRunner:
         variant: WMCPBEVariantConfig,
         canonical: CanonicalInitialState,
     ) -> MethodResult:
-        solver = MCPBESolver(
-            dim=self.config.case.dim,
-            t_vec=self.config.case.t_vec,
-            verbose=True,
-            load_attr=False,
-            init=False,
+        settings = wmcpbe_validation_settings(
+            self.config.case, variant.attrs,
+            reference_volume=self._compute_reference_v0_from_case(),
         )
-        solver.a0 = 100000
-        solver.CDF_method = "disc"
-        solver.G = self.config.case.g
-        solver.process_type = self.config.case.process
-        solver.alpha_prim = np.ones(self.config.case.dim ** 2)
-        solver.break_dW_const = 1.0
-        solver.agg_dW_const = 1.0
-        solver.recon_enable = True
-        solver.V_eff_init = 1000
-        solver.recon_N_max = 4000
-        solver.recon_method = "4PMC"
-        solver.recon_bins = 30
-        solver.recon_RS_target = 1000
-        self._apply_case_params(solver)
-        self._apply_attrs(solver, variant.attrs)
         ref_solver = self._build_reference_dpbe_initialized()
-        weighted_init = int(getattr(solver, "V_eff_init", 0) or 0) > 0
         mc_vc, mc_v_flat, mc_w_init = self._build_mc_initial_particles(
-            ref_solver,
-            canonical.n0,
-            int(solver.a0),
-            weighted_init=weighted_init,
+            ref_solver, canonical.n0, int(settings["a0"]),
+            weighted_init=int(settings["V_eff_init"]) > 0,
         )
+        if mc_w_init is None:
+            mc_w_init = np.ones(mc_v_flat.shape[1])
+        initial = ExplicitPopulation(mc_v_flat[:self.config.case.dim], mc_w_init, mc_vc)
+        solver = create_solver(build_wmcpbe_recipe(self.config.case, variant, initial, settings))
 
         time_start = time.time()
         results, _ = solver.solve_repeats(
             N=variant.repeats,
             base_seed=variant.base_seed,
-            maxiter=variant.maxiter,
-            init_Vc=False,
-            Vc=mc_vc,
-            V_flat=mc_v_flat,
-            W_init=mc_w_init,
             workers=variant.workers,
         )
         elapsed = time.time() - time_start

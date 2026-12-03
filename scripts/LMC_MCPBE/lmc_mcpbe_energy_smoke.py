@@ -34,6 +34,11 @@ def _bootstrap_project_paths() -> None:
 _bootstrap_project_paths()
 
 from wmcpbe import MCPBESolver  # noqa: E402
+from wmcpbe.config import (
+    RunRecipe, RunConfig, NumericsConfig, ExplicitPopulation,
+    BreakageConfig, AggregateParameters, EnergyBreakageRate, LiveLMCFragments,
+)
+from wmcpbe.routes import create_solver
 
 
 # =============================================================================
@@ -68,8 +73,8 @@ PARENT_VOLUME = 1_000.0
 X1 = 0.5
 INITIAL_PARTICLES = 4
 
-# Parameters supplied both to the LMC fracture calculation and, through the
-# full 10-column feature vector, to the energy-model adapter.
+# NO_FRAG and INT_BRE are historical ANN training features. Live fracture
+# uses the strengths, gamma and the load configured by LiveLMCFragments.
 NO_FRAG = 2
 GAMMA = 1.0
 INT_BRE = 0.0
@@ -154,69 +159,39 @@ def _initial_particle_state() -> tuple[np.ndarray, np.ndarray]:
 
 
 def _build_solver() -> MCPBESolver:
-    """Create a minimal 2D breakage solver and initialize its live dependencies."""
+    """Create one explicitly configured live-LMC realization."""
     volumes, weights = _initial_particle_state()
-    solver = MCPBESolver(
-        dim=2,
-        t_vec=np.array([0.0, END_TIME], dtype=float),
-        verbose=True,
-        load_attr=False,
-        init=False,
-        seed=SEED,
+    recipe = RunRecipe(
+        initial=ExplicitPopulation(volumes[:2], weights, 1.0),
+        run=RunConfig(np.array([0.0, END_TIME]), SEED, MAX_EVENTS, True, strict_checks=True),
+        numerics=NumericsConfig(1.0, BREAK_DW_CONST, False, False, False),
+        shear_rate=1.0,
+        breakage=BreakageConfig(
+            rate=EnergyBreakageRate(
+                mixed_model_kind=MIXED_BREAKAGE_MODEL_KIND,
+                mixed_model_path=str(MIXED_BREAKAGE_MODEL_PATH),
+                pure_model_kind=PURE_BREAKAGE_MODEL_KIND,
+                pure_model_path=str(PURE_BREAKAGE_MODEL_PATH),
+                mixed_logv_bounds=MIXED_MODEL_LOGV_BOUNDS,
+                pure_logv_bounds=PURE_MODEL_LOGV_BOUNDS,
+                lambda_energy=LAMBDA_E, energy_exponent=ENERGY_EXPONENT,
+                rate_min=RATE_MIN, rate_max=RATE_MAX,
+                warn_extrapolation=WARN_MODEL_EXTRAPOLATION,
+            ),
+            fragments=LiveLMCFragments(
+                str(MIXED_AGGREGATE_POOL_ROOT), str(PURE_AGGREGATE_POOL_ROOT),
+                WARN_POOL_OUT_OF_BOUNDS,
+            ),
+            aggregate=AggregateParameters(
+                strengths=np.asarray(STR), fragment_count=NO_FRAG, gamma=GAMMA,
+                fractal_dimension=DF, mixed_mas=MAS, pure_mas=PURE_POOL_MAS,
+                cell_volume=LMC_A0_RUNTIME, interaction_breakage=INT_BRE,
+                delta_cells=DELTA_CELLS, allow_loops=True, accept_all_cracks=False,
+                weighted_start=False, aspect_ratio=1.0,
+            ),
+        ),
     )
-    solver.process_type = "breakage"
-    solver.a0 = INITIAL_PARTICLES
-    solver.Vc = 1.0
-    solver.G = 1.0
-
-    # Required breakage controls, even though the live LMC provides fragments.
-    solver.BREAKRVAL = 1
-    solver.BREAKFVAL = 2
-    solver.pl_v = 2.0
-    solver.pl_q = 1.0
-    solver.pl_P1 = 1.0
-    solver.pl_P2 = 1.0
-    solver.pl_P3 = 1.0
-    solver.pl_P4 = 1.0
-    solver.break_dW_const = BREAK_DW_CONST
-
-    # Live LMC + aggregate pool.
-    solver.use_lmc_live = True
-    solver.lmc_mixed_pool_dir = str(MIXED_AGGREGATE_POOL_ROOT)
-    solver.lmc_pure_pool_dir = str(PURE_AGGREGATE_POOL_ROOT)
-    solver.lmc_A0_runtime = LMC_A0_RUNTIME
-    solver.lmc_Df = DF
-    solver.lmc_mixed_MAS = MAS
-    solver.lmc_pure_MAS = PURE_POOL_MAS
-    solver.lmc_NO_FRAG = NO_FRAG
-    solver.lmc_gamma = GAMMA
-    solver.lmc_int_bre = INT_BRE
-    solver.lmc_STR = np.asarray(STR, dtype=float)
-    solver.lmc_allow_loops = True
-    solver.lmc_accept_all_cracks = False
-    solver.lmc_use_weighted_start = False
-    solver.lmc_delta_cells = DELTA_CELLS
-
-    # Energy-rate adapter.  It keeps this full ten-feature runtime interface
-    # regardless of which subset was active when the selected model was trained.
-    solver.lmc_use_breakage_model = True
-    solver.lmc_mixed_breakage_model_kind = MIXED_BREAKAGE_MODEL_KIND
-    solver.lmc_pure_breakage_model_kind = PURE_BREAKAGE_MODEL_KIND
-    solver.lmc_mixed_breakage_model_path = str(MIXED_BREAKAGE_MODEL_PATH)
-    solver.lmc_pure_breakage_model_path = str(PURE_BREAKAGE_MODEL_PATH)
-    solver.lmc_mixed_breakage_model_logV_bounds = MIXED_MODEL_LOGV_BOUNDS
-    solver.lmc_pure_breakage_model_logV_bounds = PURE_MODEL_LOGV_BOUNDS
-    solver.lmc_warn_model_extrapolation = WARN_MODEL_EXTRAPOLATION
-    solver.lmc_warn_pool_out_of_bounds = WARN_POOL_OUT_OF_BOUNDS
-    solver.lmc_lambda_E = LAMBDA_E
-    solver.lmc_energy_exp = ENERGY_EXPONENT
-    solver.lmc_rate_min = RATE_MIN
-    solver.lmc_rate_max = RATE_MAX
-
-    solver._initialize_particles(init_Vc=False, V_flat=volumes, W_init=weights)
-    solver._init_lmc()
-    solver._initialize_samplers()
-    return solver
+    return create_solver(recipe)
 
 
 def run_smoke() -> dict[str, object]:
@@ -226,28 +201,28 @@ def run_smoke() -> dict[str, object]:
     if solver.lmc_live is None or solver.lmc_breakage_adapter is None:
         raise RuntimeError("Live LMC or energy breakage-rate adapter was not initialized.")
 
-    initial_phase_volume = np.sum(solver.V_flat[:2, : solver.a_tot], axis=1)
-    initial_propensity = float(solver._break_sampler.total())
+    initial_phase_volume = np.sum(solver.state.V_flat[:2, : solver.state.a_tot], axis=1)
+    initial_propensity = float(solver.breakage_cache.sampler.total())
     if not np.isfinite(initial_propensity) or initial_propensity <= 0.0:
         raise FloatingPointError(
             f"Initial total breakage propensity must be finite and positive, got {initial_propensity}."
         )
 
     adapter = solver.lmc_breakage_adapter
-    features, _normalized_volume = adapter._build_features_batch(solver)
+    features, _normalized_volume = adapter._build_features_batch(solver.state)
     predicted_log_energy = adapter._predict_log_energy(features)
     if not np.all(np.isfinite(predicted_log_energy)):
         raise FloatingPointError("Energy model produced non-finite log-energy predictions.")
 
     try:
-        solver.solve(maxiter=MAX_EVENTS)
+        solver.solve()
     finally:
         # ``solve`` already clears the cache on normal completion; ``close``
         # also handles failures before that cleanup point.
         solver.lmc_live.close()
 
-    simulator = solver.lmc_live._mixed_sim if 0.0 < X1 < 1.0 else solver.lmc_live._pure_sim
-    pool_stats = simulator.agg_pool.debug_stats()
+    pool = solver.lmc_live.mixed_pool if 0.0 < X1 < 1.0 else solver.lmc_live.pure_pool
+    pool_stats = pool.debug_stats()
     if pool_stats["pool_read_calls"] < 1 or pool_stats["pool_npz_file_opens"] < 1:
         raise RuntimeError("No aggregate-pool sample was read during the breakage event.")
     if solver.sim_break_events != 1.0:
@@ -255,7 +230,7 @@ def run_smoke() -> dict[str, object]:
             f"Expected exactly one simulated breakage event, got {solver.sim_break_events}."
         )
 
-    final_phase_volume = np.sum(solver.V_flat[:2, : solver.a_tot], axis=1)
+    final_phase_volume = np.sum(solver.state.V_flat[:2, : solver.state.a_tot], axis=1)
     if not np.allclose(
         final_phase_volume,
         initial_phase_volume,
@@ -269,7 +244,7 @@ def run_smoke() -> dict[str, object]:
 
     result = {
         "initial_particles": int(INITIAL_PARTICLES),
-        "final_particles": int(solver.a_tot),
+        "final_particles": int(solver.state.a_tot),
         "initial_total_breakage_propensity": initial_propensity,
         "simulated_breakage_events": float(solver.sim_break_events),
         "real_breakage_events": float(solver.real_break_events),

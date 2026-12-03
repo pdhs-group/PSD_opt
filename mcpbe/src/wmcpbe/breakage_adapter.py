@@ -72,12 +72,12 @@ class BreakageRateAdapter:
         self.lambda_E = float(lambda_E)
         self.energy_exp = float(energy_exp)
         self.energy_in_fn = energy_in_fn
-        self.gamma_default = float(gamma)
-        self.NO_FRAG_default = float(NO_FRAG)
-        self.int_bre_default = float(int_bre)
-        self.Df_default = float(Df)
-        self.MAS_default = float(MAS)
-        self.STR_default = self._coerce_str(STR)
+        self.gamma = float(gamma)
+        self.NO_FRAG = float(NO_FRAG)
+        self.int_bre = float(int_bre)
+        self.Df = float(Df)
+        self.MAS = float(MAS)
+        self.STR = self._coerce_str(STR)
         self.rate_min = float(rate_min)
         self.rate_max = None if rate_max is None else float(rate_max)
         self.eps_E = float(eps_E)
@@ -143,15 +143,6 @@ class BreakageRateAdapter:
             raise ValueError("model logV bounds must be two finite increasing log(V / A0_run) values.")
         return float(bounds[0]), float(bounds[1])
 
-    def _get_lmc_params_from_pbe(self, pbe) -> tuple[float, float, float, float, float, np.ndarray]:
-        gamma = float(pbe.lmc_gamma)
-        NO_FRAG = float(pbe.lmc_NO_FRAG)
-        int_bre = float(pbe.lmc_int_bre)
-        Df = float(pbe.lmc_Df)
-        MAS = float(pbe.lmc_mixed_MAS)
-        STR = self._coerce_str(pbe.lmc_STR)
-        return gamma, NO_FRAG, int_bre, Df, MAS, STR
-
     def _energy_in(self, V: np.ndarray) -> np.ndarray:
         values = np.asarray(V, dtype=float)
         if self.energy_in_fn is not None:
@@ -172,15 +163,15 @@ class BreakageRateAdapter:
             print(f"[BreakageRateAdapter][WARNING] {label} energy-model volume extrapolation above its configured training range: requested log(V/A0_run) up to {float(np.max(logV)):.6g}, training range [{lower:.6g}, {upper:.6g}].")
             self._warned_ranges.add((label, "above"))
 
-    def _build_features_batch(self, pbe, indices: Optional[Sequence[int]] = None) -> tuple[np.ndarray, np.ndarray]:
-        dim = int(pbe.dim)
-        a = int(pbe.a_tot)
+    def _build_features_batch(self, state, indices: Optional[Sequence[int]] = None) -> tuple[np.ndarray, np.ndarray]:
+        dim = state.dim
+        a = state.a_tot
         if a <= 0:
             return np.empty((0, 10), dtype=float), np.empty(0, dtype=float)
         idx = np.arange(a, dtype=int) if indices is None else np.asarray(indices, dtype=int)
         if idx.ndim != 1 or np.any(idx < 0) or np.any(idx >= a):
             raise IndexError("Requested breakage-rate index is outside the active particle range.")
-        V_flat = np.asarray(pbe.V_flat, dtype=float)
+        V_flat = np.asarray(state.V_flat, dtype=float)
         if dim == 1:
             V = V_flat[-1, idx]
             X1 = np.ones_like(V)
@@ -195,7 +186,8 @@ class BreakageRateAdapter:
         if not np.all(np.isfinite(V)) or np.any(V <= 0.0) or not np.all(np.isfinite(X1)) or np.any((X1 < 0.0) | (X1 > 1.0)):
             raise ValueError("Active particle volumes and phase fractions must be finite and physical.")
         V = V / self.A0_run
-        gamma, NO_FRAG, int_bre, Df, MAS, STR = self._get_lmc_params_from_pbe(pbe)
+        gamma, NO_FRAG = self.gamma, self.NO_FRAG
+        int_bre, Df, MAS, STR = self.int_bre, self.Df, self.MAS, self.STR
         if not np.isfinite(gamma) or gamma <= 0.0 or not np.isfinite(NO_FRAG) or NO_FRAG <= 0.0:
             raise ValueError("gamma and NO_FRAG must be finite and positive.")
         logV = np.log(V)
@@ -224,8 +216,8 @@ class BreakageRateAdapter:
             raise FloatingPointError("Energy model produced non-finite log-energy predictions.")
         return log_energy
 
-    def compute_rates_full(self, pbe) -> np.ndarray:
-        X, V = self._build_features_batch(pbe)
+    def compute_rates_full(self, state) -> np.ndarray:
+        X, V = self._build_features_batch(state)
         if X.shape[0] == 0:
             return np.empty(0, dtype=float)
         E_need = np.maximum(np.exp(self._predict_log_energy(X)), self.eps_E)
@@ -235,8 +227,8 @@ class BreakageRateAdapter:
         rates = np.maximum(rates, self.rate_min)
         return np.minimum(rates, self.rate_max) if self.rate_max is not None else rates
 
-    def compute_rate_single(self, pbe, i: int) -> float:
-        X, V = self._build_features_batch(pbe, indices=[i])
+    def compute_rate_single(self, state, i: int) -> float:
+        X, V = self._build_features_batch(state, indices=[i])
         E_need = max(float(np.exp(self._predict_log_energy(X)[0])), self.eps_E)
         rate = max(float(self._energy_in(V)[0]) / E_need, self.rate_min)
         return min(rate, self.rate_max) if self.rate_max is not None else rate
