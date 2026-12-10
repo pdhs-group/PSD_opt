@@ -1,10 +1,10 @@
 ﻿from __future__ import annotations
 
-from .mcpbe_base import MCPBEBase
-from .mcpbe_agg import MCPBEAgg
-from .mcpbe_break import MCPBEBreak
-from .mcpbe_post import MCPBEPost
-from .reconstruction_mixin import ReconstructionMixin
+from .base import MCPBEBase
+from .aggregation import MCPBEAgg
+from .breakage import MCPBEBreak
+from .postprocessing import MCPBEPost
+from .reconstruction import ReconstructionMixin
 
 
 class MCPBESolver(MCPBEPost, MCPBEBreak, MCPBEAgg, MCPBEBase, ReconstructionMixin):

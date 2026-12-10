@@ -3,7 +3,7 @@ from .config import RunRecipe
 
 
 def create_solver(recipe: RunRecipe):
-    from .mcpbe import MCPBESolver
+    from .dry.solver import MCPBESolver
 
     if not isinstance(recipe, RunRecipe):
         raise TypeError("recipe must be a RunRecipe")

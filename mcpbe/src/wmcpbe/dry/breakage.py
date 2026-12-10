@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .models import MathematicalBreakageRateModel, AnalyticalFragmentModel, LiveLMCFragmentModel
+from ..models.breakage import MathematicalBreakageRateModel, AnalyticalFragmentModel, LiveLMCFragmentModel
 
 class MCPBEBreak:
     """Apply packet events and maintain only this process's event intensities."""

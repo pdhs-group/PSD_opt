@@ -1,8 +1,8 @@
 """WMCPBE 单路线示例。在 Spyder 修改下面的参数后运行，返回值 solver 可直接检查。
 
 开发干破碎模型时，先单独运行 breakage。要比较碎片分布，保持种子和速率配置不变，
-只改 AnalyticalFragments。速率与碎片模型在 wmcpbe/models.py，事件更新在
-wmcpbe/mcpbe_break.py。干聚并事件在 wmcpbe/mcpbe_agg.py。
+只改 AnalyticalFragments。速率与碎片模型在 wmcpbe/models/breakage.py，
+干破碎与聚并事件分别在 wmcpbe/dry/breakage.py 和 wmcpbe/dry/aggregation.py。
 granulation 只演示整滴加液；完整湿碰撞、破碎、内渗和压实见 mcpbe/script/granulation_example.py。
 使用真实 ANN 速率和 live LMC 碎片的破碎单路线见 scripts/LMC_MCPBE/lmc_mcpbe_energy_smoke.py。
 """

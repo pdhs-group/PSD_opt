@@ -97,15 +97,15 @@ not provided by these dry entry points.
 
 | Module | Responsibility |
 | --- | --- |
-| `config.py`, `routes.py`, `initialization.py` | Validated recipes and one-run construction |
-| `state.py` | Dry particle storage and state invariants |
-| `runtime.py` | Per-process caches and recorded dry output |
-| `engine.py` | Event clocks, scheduling and cross-process rate refresh |
-| `mcpbe_agg.py`, `mcpbe_break.py` | Weighted physical event updates |
-| `models.py`, `kernels/` | Mathematical rates, fragment sampling and owned compiled kernels |
-| `lmc_adapter.py`, `breakage_adapter.py` | Optional live-LMC and energy-model integration |
-| `reconstruction_mixin.py` | Numerical population reconstruction |
-| `repeats.py`, `mcpbe_post.py` | Repeated runs, persistence, moments and PSD |
+| `config.py`, `routes.py` | Validated recipes and public route entry points |
+| `dry/solver.py`, `dry/base.py`, `dry/initialization.py` | Dry solver assembly and initialization |
+| `dry/state.py`, `dry/runtime.py` | Dry particle storage, process caches and recorded output |
+| `dry/engine.py`, `dry/clock.py` | Event scheduling, packet timing and cross-process rate refresh |
+| `dry/aggregation.py`, `dry/breakage.py` | Weighted physical event updates |
+| `models/breakage.py`, `kernels/` | Mathematical rates, shared fragment sampling and compiled kernels |
+| `models/lmc.py`, `models/energy.py` | Optional live-LMC and energy-model integration |
+| `dry/reconstruction.py`, `dry/fenwick.py` | Numerical population reconstruction and weighted sampling |
+| `dry/repeats.py`, `dry/postprocessing.py` | Repeated runs, persistence, moments and PSD |
 
 Engine and repeat execution are ordinary functions bound at the solver facade;
 they no longer add mixin inheritance. State owns reserve/append/remove/replace

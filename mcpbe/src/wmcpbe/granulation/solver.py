@@ -11,7 +11,7 @@ approximates the integrated-hazard condition; it is not an exact wet-process clo
 from dataclasses import dataclass, field
 import numpy as np
 
-from ..models import AnalyticalFragmentModel
+from ..models.breakage import AnalyticalFragmentModel
 from .config import GranulationRecipe
 from .continuous import advance_continuous, WetSnapshot
 from .events import agglomerate, break_particle, merge_equal_particles

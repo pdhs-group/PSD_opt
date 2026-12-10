@@ -5,7 +5,7 @@ Created on Thu Jul 18 09:42:58 2024
 @author: Administrator
 """
 
-from .mcpbe import MCPBESolver
+from .dry.solver import MCPBESolver
 from .routes import create_solver, run_agglomeration, run_breakage, run_mixed, run_granulation
 from .config import (
     RunRecipe, RunConfig, NumericsConfig, ReconstructionConfig,

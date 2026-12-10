@@ -34,8 +34,8 @@ from breakage_rate_model.features import (
 from breakage_rate_model.mlp_model import MLPEnergyModel
 from breakage_rate_model.parametric_model import ParametricEnergyModel
 from breakage_rate_model.powerlaw_separable import PowerLawSeparableModel
-from wmcpbe.breakage_adapter import BreakageRateAdapter
-from wmcpbe.state import DryParticleState
+from wmcpbe.models.energy import BreakageRateAdapter
+from wmcpbe.dry.state import DryParticleState
 
 
 MERGE_SCRIPT_PATH = PROJECT_ROOT / "agggenerator" / "scripts" / "merge_energy_pool_h5.py"

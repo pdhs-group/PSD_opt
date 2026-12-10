@@ -7,12 +7,12 @@ from operator import index
 
 import numpy as np
 
-from .kernels.breakage import (
+from ..kernels.breakage import (
     calc_B_R_1d_jit, calc_B_R_2d_flat_jit,
     calc_break_rate_1d, calc_break_rate_2d_flat,
 )
-from .kernels.sampling import _build_table_1d_jit, _build_tables_2d_jit
-from .model_status import LMCLiveUnbreakable
+from ..kernels.sampling import _build_table_1d_jit, _build_tables_2d_jit
+from .status import LMCLiveUnbreakable
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,7 @@ from lmc.agg_pool_npz_sqlite import AggPool
 from lmc.grid import GridFactory
 from lmc_mod import BondGrid, FractureModel, LoadHistory, Parameters, analyze
 
-from .model_status import LMCLiveUnbreakable
+from .status import LMCLiveUnbreakable
 
 
 class LMCLiveAdapter:

@@ -1,5 +1,5 @@
 import numpy as np
-from .kernels.sampling import (
+from ..kernels.sampling import (
     nb_fenwick_add,
     nb_fenwick_build,
     nb_fenwick_update,

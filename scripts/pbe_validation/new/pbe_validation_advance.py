@@ -47,7 +47,7 @@ from validation import (  # noqa: E402
 )
 from pbe_core.plotter.plotter_new import PaperPlotter  # noqa: E402
 from wmcpbe.config import ExplicitPopulation
-from wmcpbe.repeats import _run_repeat_records
+from wmcpbe.dry.repeats import _run_repeat_records
 from wmcpbe.routes import create_solver
 from validation import wmcpbe_validation_settings, build_wmcpbe_recipe
 

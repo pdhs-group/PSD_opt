@@ -21,10 +21,10 @@
 关键源码索引：
 
 - [`scripts/LMC_MCPBE/parameter_scan.py :: StudyConfig, run_parameter_scan`](parameter_scan.py)
-- [`mcpbe/src/wmcpbe/mcpbe_base.py :: MCPBEBase._init_lmc, _initialize_samplers, solve`](../../mcpbe/src/wmcpbe/mcpbe_base.py)
-- [`mcpbe/src/wmcpbe/breakage_adapter.py :: BreakageRateAdapter`](../../mcpbe/src/wmcpbe/breakage_adapter.py)
+- [`mcpbe/src/wmcpbe/dry/base.py :: MCPBEBase._init_lmc, _initialize_samplers, solve`](../../mcpbe/src/wmcpbe/dry/base.py)
+- [`mcpbe/src/wmcpbe/models/energy.py :: BreakageRateAdapter`](../../mcpbe/src/wmcpbe/models/energy.py)
 - [`lmc/src/lmc/agg_pool_npz_sqlite.py :: AggPool`](../../lmc/src/lmc/agg_pool_npz_sqlite.py)
-- [`mcpbe/src/wmcpbe/reconstruction_mixin.py :: ReconstructionMixin`](../../mcpbe/src/wmcpbe/reconstruction_mixin.py)
+- [`mcpbe/src/wmcpbe/dry/reconstruction.py :: ReconstructionMixin`](../../mcpbe/src/wmcpbe/dry/reconstruction.py)
 - [`breakage-rate-model/tests/test_parameter_scan.py`](../../breakage-rate-model/tests/test_parameter_scan.py)
 
 ## 2. 快速使用
@@ -173,9 +173,9 @@ solver.lmc_mixed_MAS = case.MAS
 solver.lmc_pure_MAS = config.pure_pool_MAS
 ```
 
-活动 `wmcpbe` 仅保留实时 LMC adapter；不再支持 table/rank/copula/flow 的离线碎片分布。`MCPBEBase._init_lmc()` 创建 `LMCLiveAdapter` 并把 `STR`、`NO_FRAG`、`gamma`、`int_bre`、`Df`、`MAS`、`A0_run` 等参数传入模拟器。若 parent 对应的格点不足，或实时 LMC 未产生有效正体积碎片，该 parent 会被标记为不可破碎（破碎 propensity 置零），不会回退到均匀切分或其他模型。见 [`mcpbe_base.py :: MCPBEBase._init_lmc`](../../mcpbe/src/wmcpbe/mcpbe_base.py)。
+活动 `wmcpbe` 仅保留实时 LMC adapter；不再支持 table/rank/copula/flow 的离线碎片分布。`MCPBEBase._init_lmc()` 创建 `LMCLiveAdapter` 并把 `STR`、`NO_FRAG`、`gamma`、`int_bre`、`Df`、`MAS`、`A0_run` 等参数传入模拟器。若 parent 对应的格点不足，或实时 LMC 未产生有效正体积碎片，该 parent 会被标记为不可破碎（破碎 propensity 置零），不会回退到均匀切分或其他模型。见 [`dry/base.py :: MCPBEBase._init_lmc`](../../mcpbe/src/wmcpbe/dry/base.py)。
 
-`LMCLiveAdapter` 持有两套 simulator：`0 < X1 < 1` 使用 mixed pool 和 case 的 `MAS`；精确 `X1=1` 或 `X1=0` 使用共享 pure pool，固定以 `X1=0`、`pure_pool_MAS` 查询后分别写回相 1 或相 2。请求超出已有大小或 `X1` 范围时，默认只打印一次方向性警告，仍保留已有端点选择行为；设置 `WARN_POOL_OUT_OF_BOUNDS = False` 可以关闭日志，但不会改变取样规则。见 [`lmc_adapter.py :: LMCLiveAdapter.sample_one_shot`](../../mcpbe/src/wmcpbe/lmc_adapter.py)。
+`LMCLiveAdapter` 持有两套 simulator：`0 < X1 < 1` 使用 mixed pool 和 case 的 `MAS`；精确 `X1=1` 或 `X1=0` 使用共享 pure pool，固定以 `X1=0`、`pure_pool_MAS` 查询后分别写回相 1 或相 2。请求超出已有大小或 `X1` 范围时，默认只打印一次方向性警告，仍保留已有端点选择行为；设置 `WARN_POOL_OUT_OF_BOUNDS = False` 可以关闭日志，但不会改变取样规则。见 [`models/lmc.py :: LMCLiveAdapter.sample_one_shot`](../../mcpbe/src/wmcpbe/models/lmc.py)。
 
 ### 6.2 能量模型到破碎速率
 
@@ -189,7 +189,7 @@ solver.lmc_pure_breakage_model_kind = config.pure_model_kind
 solver.lmc_pure_breakage_model_path = str(config.pure_model_path)
 ```
 
-支持模型类别：`"mlp"`、`"ann"`、`"powerlaw"` 和 `"parametric"`。模型类别与 pickle 实际类不一致会在初始化时抛出 `TypeError`，不会静默切换模型。见 [`breakage_adapter.py :: _MODEL_TYPES, BreakageRateAdapter.__init__`](../../mcpbe/src/wmcpbe/breakage_adapter.py)。
+支持模型类别：`"mlp"`、`"ann"`、`"powerlaw"` 和 `"parametric"`。模型类别与 pickle 实际类不一致会在初始化时抛出 `TypeError`，不会静默切换模型。见 [`models/energy.py :: _MODEL_TYPES, BreakageRateAdapter.__init__`](../../mcpbe/src/wmcpbe/models/energy.py)。
 
 对每个活跃 PBE 粒子，适配器构造完整十维输入：
 
@@ -205,7 +205,7 @@ logV = log(V_particle / A0_run)
 X1   = phase_1_volume / (phase_1_volume + phase_2_volume)  # 2D 情形
 ```
 
-训练时保存的模型自行选择其 `active_feature_names`；adapter 始终传递完整十维向量。因此接口在四类模型之间一致，即使模型实际只使用 7 个有效变量。见 [`breakage_adapter.py :: BreakageRateAdapter._build_features_batch`](../../mcpbe/src/wmcpbe/breakage_adapter.py)。
+训练时保存的模型自行选择其 `active_feature_names`；adapter 始终传递完整十维向量。因此接口在四类模型之间一致，即使模型实际只使用 7 个有效变量。见 [`models/energy.py :: BreakageRateAdapter._build_features_batch`](../../mcpbe/src/wmcpbe/models/energy.py)。
 
 mixed 模型输出 `log(E/S0)`。pure 模型输出 `log(E_ref)`，对纯相 1/相 2 分别加上 `log(STR0/S0)` / `log(STR2/S0)`，其中 `S0=(STR0·STR1·STR2)^(1/3)`。因此两条分支都得到相同的相对能量单位后再计算速率：
 
@@ -217,11 +217,11 @@ rate   = max(rate, rate_min)
 rate   = min(rate, rate_max)   # 仅当 rate_max 非 None 时
 ```
 
-见 [`breakage_adapter.py :: BreakageRateAdapter._energy_in, compute_rates_full`](../../mcpbe/src/wmcpbe/breakage_adapter.py)。
+见 [`models/energy.py :: BreakageRateAdapter._energy_in, compute_rates_full`](../../mcpbe/src/wmcpbe/models/energy.py)。
 
 ### 6.3 体积范围警告
 
-`MODEL_LOGV_BOUNDS` 是 `log(V / LMC_A0_RUNTIME)` 的训练范围，不是原始 PBE 体积范围。若实际粒子低于或高于该范围，adapter 默认只在每个方向打印一次警告，且仍执行外推；设 `WARN_MODEL_EXTRAPOLATION = False` 可关闭提示，不会禁止外推。见 [`breakage_adapter.py :: BreakageRateAdapter._warn_if_model_extrapolating`](../../mcpbe/src/wmcpbe/breakage_adapter.py)。
+`MODEL_LOGV_BOUNDS` 是 `log(V / LMC_A0_RUNTIME)` 的训练范围，不是原始 PBE 体积范围。若实际粒子低于或高于该范围，adapter 默认只在每个方向打印一次警告，且仍执行外推；设 `WARN_MODEL_EXTRAPOLATION = False` 可关闭提示，不会禁止外推。见 [`models/energy.py :: BreakageRateAdapter._warn_if_model_extrapolating`](../../mcpbe/src/wmcpbe/models/energy.py)。
 
 **建议**：将边界设置为模型训练数据的真实 `logV` 范围。对旧 pickle，该信息不能从 pickle 自动恢复，必须在脚本中明确维护；错误边界只会产生误导性的警告，不会改变模型预测。
 
@@ -246,7 +246,7 @@ rate   = min(rate, rate_max)   # 仅当 rate_max 非 None 时
 | `BREAK_DW_CONST` | `1.0` | `process_type` 为 `"breakage"` 或 `"mix"`。 |
 | `AGG_DW_CONST` | `1.0` | `process_type` 为 `"agglomeration"` 或 `"mix"`。 |
 
-二者必须为正且有限。旧的 `*_dW_min/max/mode/alpha` 属性已被移除；如果这些旧属性存在，sampler 初始化会明确失败。破碎 packet 仍受单粒子可用权重限制，即 `delta_i = min(W_i, break_dW_const)`；聚集 packet 也受到双方权重或自聚集半权重的物理可行性限制。见 [`mcpbe_base.py :: MCPBEBase._validate_packet_weight_configuration, _initialize_samplers`](../../mcpbe/src/wmcpbe/mcpbe_base.py)。
+二者必须为正且有限。旧的 `*_dW_min/max/mode/alpha` 属性已被移除；如果这些旧属性存在，sampler 初始化会明确失败。破碎 packet 仍受单粒子可用权重限制，即 `delta_i = min(W_i, break_dW_const)`；聚集 packet 也受到双方权重或自聚集半权重的物理可行性限制。见 [`dry/base.py :: MCPBEBase._validate_packet_weight_configuration, _initialize_samplers`](../../mcpbe/src/wmcpbe/dry/base.py)。
 
 **建议**：把 packet 权重作为数值随机表示的研究参数，而非直接作为物理机制参数。改变它会改变一次模拟事件代表的真实事件数，并可能改变运行时间、方差与分辨率；在参数敏感性研究中应固定它。
 
@@ -264,7 +264,7 @@ RuntimeError: Solver did not produce snapshots aligned with the configured t_vec
 
 ## 8. 重构（reconstruction）配置
 
-默认 `RECON_ENABLE = False`，因此第一阶段基线不会进行重构。启用后，求解器在每个模拟事件后调用 `maybe_reconstruct()`；完成重构的内部逻辑会自行重建 sampler。见 [`mcpbe_base.py :: MCPBEBase.solve`](../../mcpbe/src/wmcpbe/mcpbe_base.py) 与 [`reconstruction_mixin.py :: ReconstructionMixin.maybe_reconstruct, reconstruct`](../../mcpbe/src/wmcpbe/reconstruction_mixin.py)。
+默认 `RECON_ENABLE = False`，因此第一阶段基线不会进行重构。启用后，求解器在每个模拟事件后调用 `maybe_reconstruct()`；完成重构的内部逻辑会自行重建 sampler。见 [`dry/base.py :: MCPBEBase.solve`](../../mcpbe/src/wmcpbe/dry/base.py) 与 [`dry/reconstruction.py :: ReconstructionMixin.maybe_reconstruct, reconstruct`](../../mcpbe/src/wmcpbe/dry/reconstruction.py)。
 
 ### 8.1 通用控制
 

@@ -26,9 +26,9 @@ from wmcpbe.config import AggregateParameters, LiveLMCFragments
 from lmc.grid import GridFactory
 from lmc_mod.smoke import model_for
 from lmc_mod import analyze
-from wmcpbe import lmc_adapter  # noqa: E402
-from wmcpbe.lmc_adapter import LMCLiveAdapter, LMCLiveUnbreakable
-from wmcpbe.models import LiveLMCFragmentModel, AnalyticalFragmentModel
+from wmcpbe.models import lmc as lmc_adapter  # noqa: E402
+from wmcpbe.models.lmc import LMCLiveAdapter, LMCLiveUnbreakable
+from wmcpbe.models.breakage import LiveLMCFragmentModel, AnalyticalFragmentModel
 from test_packet_weight_constants import recipe, create_solver  # noqa: E402
 
 

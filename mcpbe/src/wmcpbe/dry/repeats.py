@@ -689,7 +689,7 @@ def _seed_info(seed):
 
 def _create_repeat_solver(recipe, seed, *, suppress_verbose):
     # Import here to avoid a routes -> solver -> repeats import cycle.
-    from .routes import create_solver
+    from ..routes import create_solver
 
     run = replace(
         recipe.run,

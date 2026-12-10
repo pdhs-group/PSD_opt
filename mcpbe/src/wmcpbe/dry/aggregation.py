@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from .fenwick_new import FenwickSampler
-from .kernels.sampling import (
+from .fenwick import FenwickSampler
+from ..kernels.sampling import (
     nb_pick_partner_weighted_pair_delta,
     nb_rebuild_ragg_weighted_pair_delta,
 )
 
 # External JIT kernel for Î²(i,j)
-from .kernels.aggregation import calc_beta as _kb_beta
+from ..kernels.aggregation import calc_beta as _kb_beta
 
 
 class MCPBEAgg:

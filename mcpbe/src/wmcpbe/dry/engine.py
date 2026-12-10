@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 import numpy as np
-from .fenwick_new import FenwickSampler
+from .fenwick import FenwickSampler
 
 
 def _refresh_other_process(solver, event: str) -> None:

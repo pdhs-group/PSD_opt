@@ -7,7 +7,7 @@ class WMCPBEInitialization:
 
     def initialize(self, recipe):
         """Initialize one fresh run from its complete, immutable recipe."""
-        from .config import (
+        from ..config import (
             RunRecipe, ExplicitPopulation, GeneratedPopulation, CDFPopulation,
             AnalyticalBreakageRate, AnalyticalFragments, EnergyBreakageRate,
             LiveLMCFragments,

@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 import numpy as np
 
-from .fenwick_new import FenwickSampler
+from .fenwick import FenwickSampler
 
 
 @dataclass

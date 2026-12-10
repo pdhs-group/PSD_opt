@@ -13,8 +13,8 @@ from .initialization import WMCPBEInitialization
 from .repeats import solve_repeats
 from .engine import solve
 from .runtime import ProcessCache, DryResults
-from .fenwick_new import FenwickSampler
-from .mcpbe_time_helper import MCPBETimeHelper
+from .fenwick import FenwickSampler
+from .clock import MCPBETimeHelper
 from .state import DryParticleState
 
 
@@ -48,7 +48,7 @@ class MCPBEBase(MCPBETimeHelper, WMCPBEInitialization):
         self.lmc_breakage_adapter = None
 
         if self.use_lmc_live:
-            from .lmc_adapter import LMCLiveAdapter
+            from ..models.lmc import LMCLiveAdapter
 
             br = self.recipe.breakage
             self.lmc_live = LMCLiveAdapter(br.fragments, br.aggregate, self.recipe.run.strict_checks)
@@ -62,7 +62,7 @@ class MCPBEBase(MCPBETimeHelper, WMCPBEInitialization):
             self.lmc_pure_breakage_model_kind = str(self.lmc_pure_breakage_model_kind)
             self.lmc_mixed_breakage_model_logV_bounds = self.lmc_mixed_breakage_model_logV_bounds
             self.lmc_pure_breakage_model_logV_bounds = self.lmc_pure_breakage_model_logV_bounds
-            from .breakage_adapter import BreakageRateAdapter
+            from ..models.energy import BreakageRateAdapter
 
             self.lmc_breakage_adapter = BreakageRateAdapter(
                 mixed_model_kind=self.lmc_mixed_breakage_model_kind,
